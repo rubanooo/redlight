@@ -1,0 +1,196 @@
+namespace redlight
+
+/// Een paneel zonder scherm dat bijhoudt welke berichten het verstuurt.
+struct Rig { s: State, pressed: Vec<ui.KeyIn> = [], held: Vec<ui.Mods> = [], bare: u64 = 0, escaped: u64 = 0, wheels: u64 = 0, picked: Vec<u64> = [] }
+
+fn rig_draw(r: Rig, mut v: ui.View<Msg>) { view(r.s, mut v) }
+
+fn rig_on(mut r: Rig, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Pressed { key, .. } => r.pressed.push(key)
+        .Held { mods } => r.held.push(mods)
+        .Bare => r.bare += 1
+        .Escape => r.escaped += 1
+        .Wheel { dy, precise } => { r.wheels += 1; wheel(mut r.s, dy, precise) }
+        .Pick { ix } => r.picked.push(ix)
+        _ => {}
+    }
+    cmds
+}
+
+test "tijdens het opnemen gaan alle toetsen naar de recorder" {
+    let r = Rig { s: State { page: .Settings, recording: .Some(2) } }
+    refresh(mut r.s)
+    let sh = ui.Window.headless(.Dark)
+    let w = ui.Scene.open<Msg>(64, WIDTH, HEIGHT)
+    w.prefer(.Instant)
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}, rig_draw)
+    w.input_with(mut r, .Focus { id: recorder_id() }, rig_draw, rig_on)
+    assert w.focused() == recorder_id()
+    let both = ui.Mods { ctrl: true, opt: true }
+    w.input_with(mut r, .Key { key: .Char { ch: 'v' }, mods: both }, rig_draw, rig_on)
+    w.input_with(mut r, .Key { key: .Enter, mods: both }, rig_draw, rig_on)
+    w.input_with(mut r, .Key { key: .Down, mods: both }, rig_draw, rig_on)
+    assert r.pressed == [ui.KeyIn.Char { ch: 'v' }, ui.KeyIn.Enter, ui.KeyIn.Down]
+    w.input_with(mut r, .Key { key: .Escape, mods: ui.Mods {} }, rig_draw, rig_on)
+    assert r.escaped == 1
+}
+
+test "het zoekveld krijgt de focus op elke pagina" {
+    for page in [Page.Search, .Clipboard, .Shots, .Settings, .NameLayout] {
+        let r = Rig { s: State { page } }
+        refresh(mut r.s)
+        let sh = ui.Window.headless(.Dark)
+        let w = ui.Scene.open<Msg>(64, WIDTH, HEIGHT)
+        w.prefer(.Instant)
+        let _ = w.step_with(r, mut sh, ui.OutlineText {}, rig_draw)
+        w.input_with(mut r, .Focus { id: field_id() }, rig_draw, rig_on)
+        assert w.focused() == field_id()
+    }
+}
+
+test "de lijst scrolt per punt en blijft binnen zijn einden" {
+    let s = State { page: .Settings }
+    refresh(mut s)
+    wheel(mut s, 17.0, true)
+    assert s.scroll == 17.0
+    wheel(mut s, -500.0, true)
+    assert s.scroll == 0.0
+    // Een muiswiel zet alleen het doel; het glijden volgt daarna.
+    wheel(mut s, 60.0, false)
+    assert s.scroll == 0.0 && s.scroll_to == 60.0
+    wheel(mut s, 1_000_000.0, true)
+    assert s.scroll == s.content() - s.frame()
+    // Nieuwe regels laten de lijst staan waar je bent.
+    let at = s.scroll
+    refresh(mut s)
+    assert s.scroll == at && s.scroll_to == at
+}
+
+test "de gekozen regel komt weer in beeld" {
+    let s = State { page: .Settings }
+    refresh(mut s)
+    s.selected = 9
+    follow(mut s)
+    assert s.scroll_to == s.top_of(10) - s.frame()
+    s.selected = 1
+    follow(mut s)
+    assert s.scroll_to == s.top_of(1)
+    // Bij de eerste regel van een groep komt ook het kopje in beeld.
+    s.scroll_to = s.top_of(4)
+    s.selected = 3
+    follow(mut s)
+    assert s.scroll_to == s.top_of(4) - ROW_HEIGHT - HEAD_HEIGHT
+}
+
+test "een klik raakt de regel die na het scrollen onder de muis staat" {
+    let r = Rig { s: State { page: .Settings } }
+    refresh(mut r.s)
+    let sh = ui.Window.headless(.Dark)
+    let w = ui.Scene.open<Msg>(64, WIDTH, HEIGHT)
+    w.prefer(.Instant)
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}, rig_draw)
+    let y = BAR_HEIGHT + 2.0 * ROW_HEIGHT + 20.0
+    w.input_with(mut r, .Down { x: 200.0, y }, rig_draw, rig_on)
+    w.input_with(mut r, .Up { x: 200.0, y }, rig_draw, rig_on)
+    w.input_with(mut r, .Wheel { x: 200.0, y, dy: 3.5 * ROW_HEIGHT, precise: true }, rig_draw, rig_on)
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}, rig_draw)
+    w.input_with(mut r, .Down { x: 200.0, y }, rig_draw, rig_on)
+    assert r.wheels == 1
+    assert r.picked.len() == 2
+    // Welke regel er volgens de hoogtes en de verschuiving onder de muis staat.
+    let want: u64 = 0
+    while r.s.top_of(want + 1) - r.s.scroll <= y - BAR_HEIGHT - 1.0 { want += 1 }
+    assert r.picked[1] == want
+}
+
+test "zoeken in de instellingen houdt de kopjes bij hun groep" {
+    let s = State { page: .Settings, text: "klembord" }
+    refresh(mut s)
+    assert s.rows.len() == 5
+    assert s.rows[0].head == "Algemeen" && s.rows[1].head == "Klembord"
+    assert s.rows[2].head == "" && s.rows[4].head == "Sneltoetsen"
+}
+
+test "in het Engels blijft er geen Nederlandse opdracht of instelling over" {
+    for page in [Page.Search, .Settings] {
+        let (nl, en) = (State { page, visible: true }, State { page, visible: true, lang: .English })
+        refresh(mut nl)
+        refresh(mut en)
+        assert nl.rows.len() == en.rows.len()
+        for i in 0..nl.rows.len() {
+            assert nl.rows[i].title != en.rows[i].title
+            // De eigen naam blijft gelijk, zodat het gebruik bij een andere taal meetelt.
+            assert usage_key(nl.rows[i]) == usage_key(en.rows[i])
+        }
+    }
+}
+
+test "zoeken werkt in beide talen" {
+    let s = State { lang: .English, text: "linkerh" }
+    refresh(mut s)
+    assert s.rows.len() > 0 && s.rows[0].title == "Left Half"
+    s.page = .Settings
+    s.text = "ruimte rond"
+    refresh(mut s)
+    assert s.rows.len() == 1 && s.rows[0].title == "Space Around Windows"
+}
+
+test "het paneel vouwt open vanuit de zoekbalk en veert door" {
+    let s = State { visible: true, left: 100.0, ceiling: 900.0, height: spring.rest(500.0) }
+    s.opened = spring.Spring { at: 0.0, to: 1.0 }
+    let (x, _, w, h) = s.place()
+    assert w < WIDTH && h < 500.0 && x + w / 2.0 == 100.0 + WIDTH / 2.0
+    assert s.alpha() == 0.0
+    s.opened.at = 1.1
+    assert s.place().3 > 500.0 && s.alpha() == 1.0
+    s.opened = spring.rest(1.0)
+    assert s.place() == (100.0, 400.0, WIDTH, 500.0)
+    // Met "Verminder beweging" vervaagt het alleen.
+    s.opened.at = 0.5
+    s.motion = .Reduced
+    assert s.place() == (100.0, 400.0, WIDTH, 500.0) && s.alpha() < 1.0
+}
+
+test "het beginscherm begint met wat je het laatst gebruikte" {
+    let s = State { visible: true, recent: ["/A/Notes.app", "opdracht Linkerhelft"] }
+    refresh(mut s)
+    assert s.rows[0].head == "Recent" && s.rows[0].title == "Notes.app"
+    assert s.rows[1].head == "" && s.rows[1].title == "Linkerhelft"
+    assert s.rows[2].head == "Opdrachten"
+    // Wat onder Recent staat, komt er niet nog een keer onder.
+    let n: u64 = 0
+    for row in s.rows { if row.title == "Linkerhelft" { n += 1 } }
+    assert n == 1
+    s.recent.clear()
+    refresh(mut s)
+    assert s.rows[0].head == ""
+}
+
+test "wat je vaak gebruikt krijgt voorrang bij het zoeken" {
+    let s = State { visible: true, text: "no", opened_files: ["/A/Offerte_noord-2026.pdf"] }
+    for name in ["Noa", "Nob", "Noc", "Nod", "Noe", "Nof", "Google Notebook Viewer"] {
+        s.apps.push(spotlight.Hit { name: name.clone(), path: "/A/$name.app", app: true })
+    }
+    refresh(mut s)
+    assert s.rows[0].title == "Noa"
+    s.usage.touch("/A/Google Notebook Viewer.app", 0)
+    s.usage.touch("/A/Offerte_noord-2026.pdf", 0)
+    s.usage.touch("/A/Offerte_noord-2026.pdf", 0)
+    refresh(mut s)
+    // Ook als er zes apps beter passen, en ook als Spotlight nog niets vond.
+    assert s.rows[0].title == "Offerte_noord-2026.pdf" && s.rows[1].title == "Google Notebook Viewer"
+    // Een naam die precies klopt wint altijd.
+    s.text = "nob"
+    s.usage.touch("/A/Noa.app", 0)
+    refresh(mut s)
+    assert s.rows[0].title == "Nob"
+    s.text = "gnv"
+    refresh(mut s)
+    assert s.rows[0].title == "Google Notebook Viewer"
+}
+
+test "vaak gebruikt telt alleen als de naam past" {
+    assert begins("Google Chrome", "chr") && begins("Google Chrome", "gc") && begins("Offerte_mei-2026.pdf", "mei off")
+    assert !begins("Google Chrome", "rome") && !begins("Google Chrome", "")
+}

@@ -1,0 +1,40 @@
+/// Kleine bestanden in de map van Redlight, leesbaar voor alleen de gebruiker zelf.
+namespace redlight.disk
+
+/// De inhoud van `name` in `dir`, of `.None` als die niet te lezen is.
+pub fn read(dir: str, name: str) -> Option<str> needs { std.sys.Fs } {
+    try { .Some(std.sys.Fs.read_text("$dir/$name")?) } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
+}
+
+/// Zorgt dat de map `dir` er is. Onwaar als dat niet lukt.
+pub fn folder(dir: str) -> bool needs { std.sys.Fs } {
+    try {
+        if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 0o700)? }
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+/// Zorgt dat het bestand `path` weg is. Onwaar als het er nog staat.
+pub fn remove(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+/// Vervangt `name` in `dir` in één keer. Onwaar als dat mislukt; het oude bestand blijft dan staan.
+pub fn write(dir: str, name: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
+    if !folder(dir) { return false }
+    try {
+        let file = std.sys.AtomicFile.create("$dir/$name", 0o600)?
+        try { file.write_all(bytes)? } catch { std.sys.IoError { .. } => { file.abort(); return false } }
+        file.commit()?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}

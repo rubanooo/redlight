@@ -1,0 +1,179 @@
+/// Rekent met datums: "vandaag + 3 weken", "dagen tot 25 december". Verstaat altijd ook Engels.
+namespace redlight.dates
+
+const MONTHS: [str; 12] = [
+    "januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november", "december"
+]
+const WEEKDAYS: [str; 7] = ["maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag", "zondag"]
+
+const MONTHS_EN: [str; 12] = [
+    "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"
+]
+const WEEKDAYS_EN: [str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
+/// Welke maand met `text` begint, 0 is januari.
+fn month_of(text: str) -> Option<u64> {
+    if text.len() < 3 { return .None }
+    for m in 0..MONTHS.len { if MONTHS[m].starts_with(text) || MONTHS_EN[m].starts_with(text) { return .Some(m) } }
+    .None
+}
+
+/// Datums zijn hier dagen sinds 1 januari 1970.
+@derive(Copy)
+pub enum Found { Day { day: i64 }, Span { days: i64 } }
+
+/// Zoekt een datum of een aantal dagen in `text`; `today` is vandaag.
+pub fn find(text: str, today: i64) -> Option<Found> {
+    let words = std.text.split_whitespace(std.text.lower(text))
+    let n = words.len()
+    if n == 0 || n > 12 { return .None }
+    let until = n > 1 && (words[1] == "tot" || words[1] == "until" || words[1] == "till" || words[1] == "to")
+    // "dagen tot 25 december"
+    if n > 2 && (words[0] == "dagen" || words[0] == "days") && (until || words[1] == "sinds" || words[1] == "since") {
+        let .Some((day, used)) = base(words, 2, today, true) else { return .None }
+        if used != n { return .None }
+        return .Some(.Span { days: if until { day - today } else { today - day } })
+    }
+    // "over 3 weken" en "3 weken geleden"
+    if n == 3 && (words[0] == "over" || words[0] == "in") { return step(today, words[1], words[2], 1).map(|move day: i64| -> Found { .Day { day } }) }
+    if n == 3 && (words[2] == "geleden" || words[2] == "ago") { return step(today, words[0], words[1], -1).map(|move day: i64| -> Found { .Day { day } }) }
+    let .Some((day, at)) = base(words, 0, today, false) else { return .None }
+    while at < n {
+        let sign: i64 = if words[at] == "+" { 1 } else if words[at] == "-" { -1 } else { return .None }
+        if at + 2 < n && step(day, words[at + 1], words[at + 2], sign) is .Some(next) {
+            day = next
+            at += 3
+        } else {
+            // "25-12-2026 - vandaag"
+            if sign > 0 { return .None }
+            let .Some((other, used)) = base(words, at + 1, today, true) else { return .None }
+            if used != n { return .None }
+            return .Some(.Span { days: day - other })
+        }
+    }
+    .Some(.Day { day })
+}
+
+fn number(s: str) -> Option<i64> {
+    if s.len() == 0 || s.len() > 5 { return .None }
+    let n: i64 = 0
+    let bytes: [u8] = s
+    for b in bytes { if b < '0' || b > '9' { return .None }; n = n * 10 + (b - '0').to_i64() }
+    .Some(n)
+}
+
+/// `day` plus of min een aantal dagen, weken, maanden of jaren.
+fn step(day: i64, count: str, unit: str, sign: i64) -> Option<i64> {
+    let .Some(n) = number(count) else { return .None }
+    let date = std.time.civil_from_days(day)
+    match unit {
+        "dag" | "dagen" | "day" | "days" => .Some(day + sign * n)
+        "week" | "weken" | "weeks" => .Some(day + sign * n * 7)
+        "maand" | "maanden" | "month" | "months" => std.time.add_months_checked(date, sign * n).map(|move d: std.time.Date| -> i64 { std.time.days_from_civil(d) })
+        "jaar" | "jaren" | "year" | "years" => std.time.add_months_checked(date, sign * n * 12).map(|move d: std.time.Date| -> i64 { std.time.days_from_civil(d) })
+        _ => .None
+    }
+}
+
+fn pad(n: i64, width: u64) -> str {
+    let s = "$n"
+    while s.len() < width { s = "0$s" }
+    s
+}
+
+fn civil(year: i64, month: i64, day: i64) -> Option<i64> {
+    if year < 1 || year > 9999 { return .None }
+    try { .Some(std.time.days_from_civil(std.time.parse_date("${pad(year, 4)}-${pad(month, 2)}-${pad(day, 2)}")?)) }
+    catch { std.Malformed { .. } => .None }
+}
+
+/// Zonder jaartal bedoelen we de eerstvolgende keer.
+fn upcoming(month: i64, day: i64, today: i64) -> Option<i64> {
+    let year = std.time.civil_from_days(today).year.to_i64()
+    if civil(year, month, day) is .Some(d) && d >= today { return .Some(d) }
+    civil(year + 1, month, day)
+}
+
+/// De datum die bij `words[at]` begint, en waar de rest verdergaat. "25-12" telt alleen mee als
+/// `short` waar is; anders is het een som.
+fn base(words: Vec<str>, at: u64, today: i64, short: bool) -> Option<(i64, u64)> {
+    if at >= words.len() { return .None }
+    let w = words[at]
+    match w {
+        "vandaag" | "nu" | "today" | "now" => return .Some((today, at + 1))
+        "morgen" | "tomorrow" => return .Some((today + 1, at + 1))
+        "overmorgen" => return .Some((today + 2, at + 1))
+        "gisteren" | "yesterday" => return .Some((today - 1, at + 1))
+        "eergisteren" => return .Some((today - 2, at + 1))
+        "kerst" | "kerstmis" | "christmas" | "xmas" => return upcoming(12, 25, today).map(|move d: i64| -> (i64, u64) { (d, at + 1) })
+        _ => {}
+    }
+    for i in 0..WEEKDAYS.len {
+        if w == WEEKDAYS[i] || w == WEEKDAYS_EN[i] {
+            let ahead = (i.to_i64() - weekday(today) + 7) % 7
+            return .Some((today + (if ahead == 0 { 7 } else { ahead }), at + 1))
+        }
+    }
+    let parts = std.text.split(w, "-")
+    if parts.len() == 3 {
+        let (.Some(a), .Some(b), .Some(c)) = (number(parts[0]), number(parts[1]), number(parts[2])) else { return .None }
+        let found: Option<i64> = if parts[0].len() == 4 { civil(a, b, c) } else if parts[2].len() == 4 { civil(c, b, a) } else { .None }
+        return found.map(|move d: i64| -> (i64, u64) { (d, at + 1) })
+    }
+    if parts.len() == 2 && short {
+        let (.Some(a), .Some(b)) = (number(parts[0]), number(parts[1])) else { return .None }
+        return upcoming(b, a, today).map(|move d: i64| -> (i64, u64) { (d, at + 1) })
+    }
+    // "25 december", "25 dec 2027" of "december 25"
+    if at + 1 >= words.len() { return .None }
+    let (day, m): (i64, u64) = match (number(w), month_of(words[at + 1]), month_of(w), number(words[at + 1])) {
+        (.Some(d), .Some(m), _, _) => (d, m)
+        (_, _, .Some(m), .Some(d)) => (d, m)
+        _ => return .None
+    }
+    if at + 2 < words.len() && words[at + 2].len() == 4 && number(words[at + 2]) is .Some(year) {
+        return civil(year, m.to_i64() + 1, day).map(|move d: i64| -> (i64, u64) { (d, at + 3) })
+    }
+    upcoming(m.to_i64() + 1, day, today).map(|move d: i64| -> (i64, u64) { (d, at + 2) })
+}
+
+/// 0 is maandag; 1 januari 1970 was een donderdag.
+fn weekday(day: i64) -> i64 { ((day + 3) % 7 + 7) % 7 }
+
+/// "vrijdag 25 december 2026"
+pub fn shown(day: i64, l: redlight.lang.Lang) -> str {
+    let iso = std.text.split(std.time.format_date(std.time.civil_from_days(day)), "-")
+    let (d, m) = (weekday(day).to_u64(), (number(iso[1]) ?? 1).to_u64() - 1)
+    "${l.say(WEEKDAYS[d], capital(WEEKDAYS_EN[d]))} ${number(iso[2]) ?? 0} ${l.say(MONTHS[m], capital(MONTHS_EN[m]))} ${number(iso[0]) ?? 0}"
+}
+
+fn capital(word: str) -> str { "${std.text.upper(word[0..1])}${word[1..word.len()]}" }
+
+/// "25-12-2026", om te kopiëren.
+pub fn plain(day: i64) -> str {
+    turned(std.time.format_date(std.time.civil_from_days(day)))
+}
+
+/// Maakt van "2026-12-25" "25-12-2026".
+pub fn turned(date: str) -> str {
+    let iso = std.text.split(date, "-")
+    if iso.len() == 3 { "${iso[2]}-${iso[1]}-${iso[0]}" } else { date.clone() }
+}
+
+pub fn count(days: i64, l: redlight.lang.Lang) -> str {
+    if days == 1 || days == -1 { "$days ${l.say("dag", "day")}" } else { "$days ${l.say("dagen", "days")}" }
+}
+
+/// Hoe ver `day` van vandaag ligt.
+pub fn distance(day: i64, today: i64, l: redlight.lang.Lang) -> str {
+    let d = day - today
+    if d == 0 { l.say("vandaag", "today") } else if d > 0 { "${l.say("over", "in")} ${count(d, l)}" } else { "${count(-d, l)} ${l.say("geleden", "ago")}" }
+}
+
+/// Hetzelfde aantal dagen in weken, als dat er minstens één is.
+pub fn in_weeks(days: i64, l: redlight.lang.Lang) -> str {
+    let d = if days < 0 { -days } else { days }
+    if d < 7 { return l.say("Dagen", "Days") }
+    let weeks = if d / 7 == 1 { "1 week" } else { "${d / 7} ${l.say("weken", "weeks")}" }
+    if d % 7 == 0 { weeks } else { "$weeks ${l.say("en", "and")} ${count(d % 7, l)}" }
+}

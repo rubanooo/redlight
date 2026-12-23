@@ -1,0 +1,31 @@
+/// Een veer: beweegt naar zijn doel, schiet er eventueel iets voorbij en komt tot rust.
+namespace redlight.spring
+
+@derive(Copy, Eq, Show)
+pub struct Spring { pub at: f32, pub to: f32, pub speed: f32 = 0.0 }
+
+/// `pace` is hoe snel de veer trekt; `damp` 1 komt zonder doorschieten aan, lager veert na.
+@derive(Copy)
+pub struct Feel { pub pace: f32, pub damp: f32 }
+
+pub const OPEN: Feel = Feel { pace: 20.0, damp: 0.55 }
+pub const CLOSE: Feel = Feel { pace: 40.0, damp: 1.0 }
+pub const SIZE: Feel = Feel { pace: 22.0, damp: 0.58 }
+
+/// Een veer die stilstaat op `x`.
+pub fn rest(x: f32) -> Spring { Spring { at: x, to: x } }
+
+pub fn Spring.still(s: Spring) -> bool { s.at == s.to && s.speed == 0.0 }
+
+/// Beweegt `seconds` verder. Binnen `near` van het doel, en bijna stil, komt de veer tot rust.
+pub fn Spring.step(mut s: Spring, seconds: f32, feel: Feel, near: f32) {
+    // Kleine stapjes, zodat de beweging bij elke verversing van het scherm gelijk is.
+    let left = seconds
+    while left > 0.0 {
+        let dt: f32 = if left < 0.002 { left } else { 0.002 }
+        s.speed += ((s.to - s.at) * feel.pace * feel.pace - 2.0 * feel.damp * feel.pace * s.speed) * dt
+        s.at += s.speed * dt
+        left -= dt
+    }
+    if std.f32.abs(s.to - s.at) < near && std.f32.abs(s.speed) < near * feel.pace { s = rest(s.to) }
+}

@@ -1,0 +1,72 @@
+namespace redlight.clipboard
+
+fn entry(text: str) -> Entry { Entry { text: text.clone(), app: "Test" } }
+
+test "nieuwste staat vooraan en dubbele tekst verhuist" {
+    let h = History {}
+    assert h.add(entry("een"), 200)
+    assert h.add(entry("twee"), 200)
+    assert !h.add(entry("twee"), 200)
+    assert h.add(entry("een"), 200)
+    assert h.items.len() == 2
+    assert h.items[0].text == "een"
+}
+
+test "lege tekst komt er niet in en de lijst blijft begrensd" {
+    let h = History {}
+    assert !h.add(entry(" \n "), 200)
+    for i in 0..250u64 { let _ = h.add(entry("regel $i"), 200) }
+    assert h.items.len() == 200
+    assert h.items[0].text == "regel 249"
+}
+
+test "zoekt zonder op hoofdletters te letten" {
+    let h = History {}
+    let _ = h.add(entry("Factuur 12"), 200)
+    let _ = h.add(entry("offerte"), 200)
+    assert h.search("factuur").len() == 1
+    assert h.search("factuur")[0] == 1
+    assert h.search(" ").len() == 2
+}
+
+test "een voorbeeld is een korte regel" {
+    assert preview("  hallo wereld", 40) == "hallo wereld"
+    assert preview("een\ntwee", 40) == "een…"
+    assert preview("éééé", 2) == "éé…"
+}
+
+test "bewaren en laden geeft dezelfde lijst" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/data")?
+        let h = History {}
+        let _ = h.add(entry("aan\"haling\nen é"), 200)
+        assert save(h, "/data")
+        assert load("/data") == h
+        assert load("/leeg").items.len() == 0
+    }
+}
+
+test "vastgezette items blijven, ook na wissen" {
+    let h = History {}
+    let _ = h.add(entry("adres"), 2)
+    h.items[0].pinned = true
+    for i in 0..5u64 { let _ = h.add(entry("regel $i"), 2) }
+    assert h.items.len() == 3
+    assert h.items[h.search("")[0]].text == "adres"
+    // Opnieuw kopiëren maakt hem niet los.
+    assert h.add(entry("adres"), 2)
+    assert h.items[0].pinned
+    h.clear()
+    assert h.items.len() == 1
+}
+
+test "ruimt afbeeldingen op die nergens meer bij horen" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/data/images")?
+        std.sys.Fs.write("/data/images/1.png", [1])?
+        std.sys.Fs.write("/data/images/2.png", [2])?
+        sweep(History { items: [Entry { text: "Afbeelding", app: "", image: "1.png" }] }, "/data")
+        assert std.sys.Fs.exists("/data/images/1.png")?
+        assert !std.sys.Fs.exists("/data/images/2.png")?
+    }
+}

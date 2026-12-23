@@ -1,0 +1,67 @@
+namespace redlight.spotlight
+
+fn app(name: str, path: str) -> Hit { Hit { name: name.clone(), path: path.clone(), app: true } }
+
+test "apps zijn te vinden op beginletters en op Engelse naam" {
+    let apps: Vec<Hit> = [
+        app("Google Chrome", "/Applications/Google Chrome.app")
+        app("Rekenmachine", "/System/Applications/Calculator.app")
+        app("Mail", "/System/Applications/Mail.app")
+    ]
+    assert match_apps(apps, "gc", 5)[0].name == "Google Chrome"
+    assert match_apps(apps, "calcul", 5)[0].name == "Rekenmachine"
+    assert match_apps(apps, "MAIL", 5)[0].name == "Mail"
+    assert match_apps(apps, "zzz", 5).len() == 0
+}
+
+test "de kortste naam wint bij gelijke stand" {
+    let apps: Vec<Hit> = [app("Notes Extra", "/A/Notes Extra.app"), app("Notes", "/A/Notes.app")]
+    assert match_apps(apps, "notes", 5)[0].name == "Notes"
+    assert match_apps(apps, "notes", 1).len() == 1
+}
+
+test "een Spotlight-vraag is niet te ontregelen" {
+    assert predicate("  ") is .None
+    assert (predicate("offerte mei") ?? "") == "kMDItemFSName == \"*offerte*\"cd && kMDItemFSName == \"*mei*\"cd"
+    assert (predicate("a\"b*") ?? "") == "kMDItemFSName == \"*a\\\"b\\**\"cd"
+}
+
+test "systeembestanden en caches blijven weg" {
+    assert wanted("/Users/a/Documents/offerte.pdf")
+    assert wanted("/Users/a/Library/Mobile Documents/com~apple~CloudDocs/offerte.pdf")
+    assert !wanted("/Users/a/Library/Caches/x")
+    assert !wanted("/Users/a/code/p/node_modules/x.js")
+    assert !wanted("/Users/a/.git/config")
+    assert !wanted("/System/Library/x")
+}
+
+test "het laatste deel van een pad" {
+    assert file_name("/a/b c.txt") == "b c.txt"
+    assert file_name("x") == "x"
+}
+
+test "systeemapps zijn te vinden op synoniemen in beide talen" {
+    let apps: Vec<Hit> = []
+    for name in ["Notes", "System Settings", "Passwords", "Terminal", "Preview", "Activity Monitor"] {
+        let path = "/System/Applications/$name.app"
+        apps.push(Hit { also: redlight.synonyms.of(path), ..app(name, path) })
+    }
+    for pair in [("notities", "Notes"), ("instellingen", "System Settings"), ("voorkeur", "System Settings"), ("keychain", "Passwords"), ("command line", "Terminal"), ("pdf", "Preview"), ("taakb", "Activity Monitor")] {
+        let found = match_apps(apps, pair.0, 5)
+        assert found.len() > 0 && found[0].name == pair.1
+    }
+    // Midden in een woord telt niet, en een app van een ander met dezelfde naam ook niet.
+    assert redlight.synonyms.find("notities", "tities") is .None
+    assert redlight.synonyms.of("/Applications/Notes.app") == ""
+}
+
+test "een half getypt synoniem verdringt geen echte naam" {
+    let apps: Vec<Hit> = []
+    for name in ["Phone", "Calculator", "TextEdit"] {
+        let path = "/System/Applications/$name.app"
+        apps.push(Hit { also: redlight.synonyms.of(path), ..app(name, path) })
+    }
+    assert match_apps(apps, "ca", 5)[0].name == "Calculator"
+    assert match_apps(apps, "call", 5)[0].name == "Phone"
+    assert match_apps(apps, "note", 5)[0].name == "TextEdit"
+}

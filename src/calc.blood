@@ -1,0 +1,325 @@
+/// De rekenmachine: rekent uit wat er in de zoekbalk staat.
+namespace redlight.calc
+
+/// Een uitkomst. `point` geeft aan dat de invoer een punt als decimaalteken gebruikte.
+@derive(Copy, Eq, Show)
+pub struct Answer { pub value: f64, pub point: bool, pub kind: Kind = .Mixed }
+
+/// Wat voor som het was; `Mixed` als er meer dan één soort bewerking in zat.
+@derive(Copy, Eq, Show)
+pub enum Kind { None, Sum, Difference, Product, Quotient, Remainder, Power, Percentage, Function, Mixed }
+
+pub fn Kind.name(k: Kind, l: redlight.lang.Lang) -> str {
+    match k {
+        .Sum => l.say("Som", "Sum")
+        .Difference => l.say("Verschil", "Difference")
+        .Product => l.say("Product", "Product")
+        .Quotient => l.say("Quotiënt", "Quotient")
+        .Remainder => l.say("Rest", "Remainder")
+        .Power => l.say("Macht", "Power")
+        .Percentage => l.say("Percentage", "Percentage")
+        .Function => l.say("Functie", "Function")
+        .None => l.say("Getal", "Number")
+        .Mixed => l.say("Berekening", "Calculation")
+    }
+}
+
+/// Een tussenwaarde; `pct` is waar zolang het een los percentage is, zodat `100 + 20%` 120 geeft.
+@derive(Copy)
+struct Val { v: f64, pct: bool = false }
+
+struct Parser {
+    src: Vec<u8>
+    at: u64 = 0
+    depth: u64 = 0
+    /// Er is echt gerekend: een los getal of woord is geen som.
+    worked: bool = false
+    kind: Kind = .None
+    point: bool = false
+}
+
+const MAX_DEPTH: u64 = 64
+const MAX_INPUT: u64 = 400
+
+/// Rekent `input` uit, of `.None` als het geen som is of geen eindige uitkomst heeft.
+pub fn answer(input: str) -> Option<Answer> {
+    let .Some((a, worked)) = evaluate(input) else { return .None }
+    if worked { .Some(a) } else { .None }
+}
+
+/// De waarde van `input`; ook een los getal telt.
+pub fn value(input: str) -> Option<Answer> { evaluate(input).map(|move r: (Answer, bool)| -> Answer { r.0 }) }
+
+/// De uitkomst, en of er iets te rekenen viel.
+fn evaluate(input: str) -> Option<(Answer, bool)> {
+    if input.len() > MAX_INPUT { return .None }
+    let p = Parser { src: normalize(input) }
+    let value = try { sum(mut p)?.v } catch { std.Malformed { .. } => return .None }
+    skip(mut p)
+    if p.at != p.src.len() || !std.f64.is_finite(value) { return .None }
+    .Some((Answer { value, point: p.point, kind: p.kind }, p.worked))
+}
+
+/// Zet de invoer om naar kleine letters met alleen ASCII-operatoren.
+fn normalize(input: str) -> Vec<u8> {
+    let s = std.text.lower(input)
+    let pairs: [(str, str); 9] = [
+        ("×", "*"), ("·", "*"), ("÷", "/"), ("−", "-"), ("–", "-"), ("**", "^"), ("π", " pi "), ("√", " sqrt "), ("\u{a0}", " "),
+    ]
+    for pair in pairs { s = std.text.replace(s, pair.0, pair.1) }
+    let out = std.slice.to_vec(std.bytes.of_str(s).view_of())
+    // Een afsluitende `=` mag: "2+2=".
+    while out.len() > 0 && (out[out.len() - 1] == ' ' || out[out.len() - 1] == '=') { out.truncate(out.len() - 1) }
+    out
+}
+
+/// Noteert dat er een bewerking van soort `k` is gedaan. Een percentage geeft de som zijn naam.
+fn note(mut p: Parser, k: Kind) {
+    p.worked = true
+    if p.kind is .None || k is .Percentage { p.kind = k } else if p.kind != k && !(p.kind is .Percentage) { p.kind = .Mixed }
+}
+
+fn peek(p: Parser, ahead: u64 = 0) -> u8 {
+    if p.at + ahead < p.src.len() { p.src[p.at + ahead] } else { 0 }
+}
+
+fn skip(mut p: Parser) {
+    while peek(p) == ' ' || peek(p) == '\t' { p.at += 1 }
+}
+
+fn is_letter(b: u8) -> bool { b >= 'a' && b <= 'z' }
+fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// Neemt het woord `w` als het hier als heel woord staat.
+fn take_word(mut p: Parser, w: str) -> bool {
+    let n = w.len()
+    let bytes = std.bytes.of_str(w).view_of()
+    for i in 0..n { if peek(p, i) != bytes[i] { return false } }
+    if is_letter(peek(p, n)) { return false }
+    p.at += n
+    true
+}
+
+fn sum(mut p: Parser) -> Val fails { std.Malformed } {
+    p.depth += 1
+    if p.depth > MAX_DEPTH { fail std.Malformed { at: p.at } }
+    let left = product(mut p)?
+    while true {
+        skip(mut p)
+        let op = peek(p)
+        if op != '+' && op != '-' { break }
+        p.at += 1
+        note(mut p, if op == '+' { .Sum } else { .Difference })
+        let right = product(mut p)?
+        let by = if right.pct && !left.pct { left.v * right.v } else { right.v }
+        left = Val { v: if op == '+' { left.v + by } else { left.v - by }, pct: left.pct && right.pct }
+    }
+    p.depth -= 1
+    left
+}
+
+fn product(mut p: Parser) -> Val fails { std.Malformed } {
+    let left = unary(mut p)?
+    while true {
+        skip(mut p)
+        let c = peek(p)
+        if c == '*' {
+            p.at += 1
+            note(mut p, .Product)
+            left = Val { v: left.v * unary(mut p)?.v }
+        } else if c == '/' || c == ':' {
+            p.at += 1
+            note(mut p, .Quotient)
+            left = Val { v: left.v / unary(mut p)?.v }
+        } else if take_word(mut p, "mod") {
+            note(mut p, .Remainder)
+            let by = unary(mut p)?.v
+            left = Val { v: left.v - by * std.f64.floor(left.v / by) }
+        } else if take_word(mut p, "van") || take_word(mut p, "of") || (c == 'x' && !is_letter(peek(p, 1))) {
+            if peek(p) == 'x' { p.at += 1 }
+            note(mut p, .Product)
+            left = Val { v: left.v * unary(mut p)?.v }
+        } else if c == '(' || is_letter(c) {
+            // Impliciet vermenigvuldigen: `2(3+4)` en `2pi`.
+            note(mut p, .Product)
+            left = Val { v: left.v * power(mut p)?.v }
+        } else {
+            break
+        }
+    }
+    left
+}
+
+fn unary(mut p: Parser) -> Val fails { std.Malformed } {
+    let negative = false
+    while true {
+        skip(mut p)
+        if peek(p) == '-' { negative = !negative } else if peek(p) != '+' { break }
+        p.at += 1
+    }
+    let x = power(mut p)?
+    if negative { Val { v: -x.v, pct: x.pct } } else { x }
+}
+
+fn power(mut p: Parser) -> Val fails { std.Malformed } {
+    p.depth += 1
+    if p.depth > MAX_DEPTH { fail std.Malformed { at: p.at } }
+    let base = atom(mut p)?
+    skip(mut p)
+    if peek(p) == '^' {
+        p.at += 1
+        note(mut p, .Power)
+        base = Val { v: std.f64.pow(base.v, unary(mut p)?.v) }
+        skip(mut p)
+    }
+    if peek(p) == '%' {
+        p.at += 1
+        note(mut p, .Percentage)
+        base = Val { v: base.v / 100.0, pct: true }
+    }
+    p.depth -= 1
+    base
+}
+
+fn atom(mut p: Parser) -> Val fails { std.Malformed } {
+    skip(mut p)
+    let c = peek(p)
+    if c == '(' {
+        p.at += 1
+        let inner = sum(mut p)?
+        skip(mut p)
+        if peek(p) != ')' { fail std.Malformed { at: p.at } }
+        p.at += 1
+        return Val { v: inner.v }
+    }
+    if is_digit(c) || c == '.' || c == ',' { return Val { v: number(mut p)? } }
+    if take_word(mut p, "pi") {
+        p.worked = true
+        return Val { v: std.f64.PI }
+    }
+    if take_word(mut p, "e") { return Val { v: std.f64.E } }
+    for name in FUNCTIONS {
+        if take_word(mut p, name) {
+            let x = power(mut p)?.v
+            note(mut p, .Function)
+            return Val { v: apply(name, x) }
+        }
+    }
+    fail std.Malformed { at: p.at }
+}
+
+const FUNCTIONS: [str; 12] = [
+    "sqrt", "wortel", "sin", "cos", "tan", "ln", "log", "exp", "abs", "round", "floor", "ceil",
+]
+
+fn apply(name: str, x: f64) -> f64 {
+    if name == "sqrt" || name == "wortel" { return std.f64.sqrt(x) }
+    if name == "sin" { return std.f64.sin(x) }
+    if name == "cos" { return std.f64.cos(x) }
+    if name == "tan" { return std.f64.tan(x) }
+    if name == "ln" { return std.f64.ln(x) }
+    if name == "log" { return std.f64.log10(x) }
+    if name == "exp" { return std.f64.exp(x) }
+    if name == "abs" { return std.f64.abs(x) }
+    if name == "round" { return std.f64.round(x) }
+    if name == "floor" { return std.f64.floor(x) }
+    std.f64.ceil(x)
+}
+
+/// Leest een getal met een punt of komma. Staan beide erin, dan is de laatste het decimaalteken;
+/// staat er een meermaals in, dan scheidt hij duizendtallen: `1.234,5`, `1,234.5`, `1.000.000`.
+fn number(mut p: Parser) -> f64 fails { std.Malformed } {
+    let start = p.at
+    let points: u64 = 0
+    let commas: u64 = 0
+    let last: u8 = 0
+    while is_digit(peek(p)) || peek(p) == '.' || peek(p) == ',' {
+        let c = peek(p)
+        if c == '.' { points += 1 }
+        if c == ',' { commas += 1 }
+        if !is_digit(c) { last = c }
+        p.at += 1
+    }
+    let decimal: u8 = if points > 0 && commas > 0 { last } else if points + commas == 1 { last } else { 0 }
+    if (decimal == '.' && points > 1) || (decimal == ',' && commas > 1) { fail std.Malformed { at: start } }
+    if decimal == '.' { p.point = true }
+    let text: str = "0"
+    for i in start..p.at {
+        let c = p.src[i]
+        if c >= '0' && c <= '9' { text.push_byte(c) } else if c == decimal { text.push_byte('.') }
+    }
+    if decimal != 0 { text.push_byte('0') }
+    std.num.parse_f64(text)?
+}
+
+/// De uitkomst om te tonen, met scheiding van duizendtallen: `1.234,5`.
+pub fn Answer.shown(a: Answer) -> str { render(a, true) }
+
+/// De uitkomst om te kopiëren, zonder scheiding van duizendtallen: `1234,5`.
+pub fn Answer.plain(a: Answer) -> str { render(a, false) }
+
+fn render(a: Answer, grouped: bool) -> str {
+    let size = std.f64.abs(a.value)
+    if size != 0.0 && (size >= 1.0e15 || size < 1.0e-9) { return scientific(a) }
+    // Twaalf significante cijfers, zodat 0,1 + 0,2 gewoon 0,3 is.
+    let whole_digits: u64 = 1
+    let rest = size
+    while rest >= 10.0 { rest = rest / 10.0; whole_digits += 1 }
+    let lead: u64 = 0
+    while rest > 0.0 && rest < 1.0 { rest = rest * 10.0; lead += 1 }
+    let decimals: u64 = if whole_digits >= 12 { if whole_digits >= 15 { 0 } else { 15 - whole_digits } } else { 12 - whole_digits + lead }
+    let fixed = std.text.fmt_f64_fixed(size, decimals)
+    let bytes = std.bytes.of_str(fixed).view_of()
+    let dot = bytes.len
+    for i in 0..bytes.len { if bytes[i] == '.' { dot = i } }
+    let end = bytes.len
+    if dot < end {
+        while end > dot + 1 && bytes[end - 1] == '0' { end -= 1 }
+        if end == dot + 1 { end = dot }
+    }
+    let out: str = ""
+    if a.value < 0.0 && !(end == 1 && bytes[0] == '0') { out.push_byte('-') }
+    for i in 0..end {
+        if i == dot {
+            out.push_byte(if a.point { '.' } else { ',' })
+        } else {
+            if grouped && i > 0 && i < dot && (dot - i) % 3 == 0 { out.push_byte(if a.point { ',' } else { '.' }) }
+            out.push(fixed[i..i + 1])
+        }
+    }
+    out
+}
+
+fn scientific(a: Answer) -> str {
+    let exp = std.f64.floor(std.f64.log10(std.f64.abs(a.value)))
+    let mantissa = Answer { value: a.value / std.f64.pow(10.0, exp), point: a.point }
+    "${render(mantissa, false)}e${std.text.fmt_f64_fixed(exp, 0)}"
+}
+
+/// Een stukje van de som om te tonen; `op` is waar voor een bewerking.
+@derive(Eq, Show)
+pub struct Piece { pub text: str, pub op: bool }
+
+/// De som in nette stukken: `50*12,5` wordt `50`, `×`, `12,5`.
+pub fn pieces(input: str) -> Vec<Piece> {
+    let src = normalize(input)
+    let out: Vec<Piece> = []
+    let run: str = ""
+    // Een min vooraan of na een bewerking hoort bij het getal.
+    let after_value = false
+    for i in 0..src.len() {
+        let b = src[i]
+        let times = b == '*' || (b == 'x' && after_value && !(i + 1 < src.len() && is_letter(src[i + 1])))
+        let op = if times { "×" } else if b == '/' || b == ':' { "÷" } else if b == '+' && after_value { "+" }
+            else if b == '-' && after_value { "−" } else { "" }
+        if op.len() > 0 || b == ' ' {
+            if run.len() > 0 { out.push(Piece { text: std.mem.take(mut run), op: false }) }
+            if op.len() > 0 { out.push(Piece { text: op, op: true }); after_value = false }
+        } else {
+            run.push_byte(b & 127)
+            after_value = b != '(' && b != '^'
+        }
+    }
+    if run.len() > 0 { out.push(Piece { text: move run, op: false }) }
+    out
+}

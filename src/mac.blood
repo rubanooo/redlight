@@ -1,0 +1,391 @@
+/// De macOS-API's die Redlight gebruikt, rechtstreeks aangeroepen vanuit Blood.
+///
+/// `Ref` is een CoreFoundation- of Objective-C-verwijzing en is nooit nil; waar macOS nil kan
+/// geven of verwacht staat `Option<Ref>`. De namen volgen de regel van CoreFoundation: wat uit
+/// een `create`- of `copy`-functie komt, geef je vrij met `Cf.release`.
+namespace redlight.mac
+
+@derive(Copy, Eq)
+@repr(transparent) pub struct Ref { priv raw: u64 }
+
+@derive(Copy, Eq, Show)
+@repr(C) pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+
+@derive(Copy, Eq)
+@repr(C) pub struct Point { pub x: f64, pub y: f64 }
+
+const UTF8: u32 = 0x0800_0100
+
+pub extern service Cf {
+    fn retain(r: Ref) -> Ref = "CFRetain";
+    fn release(r: Ref) = "CFRelease";
+    fn string_create(alloc: Option<Ref>, bytes: [u8], encoding: u32, external: u8) -> Ref = "CFStringCreateWithBytes";
+    fn string_length(s: Ref) -> i64 = "CFStringGetLength";
+    fn string_max_size(len: i64, encoding: u32) -> i64 = "CFStringGetMaximumSizeForEncoding";
+    fn string_get(s: Ref, @ptr mut out: [u8], cap: i64, encoding: u32) -> u8 = "CFStringGetCString";
+    fn equal(a: Ref, b: Ref) -> u8 = "CFEqual";
+    fn languages() -> Option<Ref> = "CFLocaleCopyPreferredLanguages";
+    fn date_seconds(d: Ref) -> f64 = "CFDateGetAbsoluteTime";
+    fn data_length(d: Ref) -> i64 = "CFDataGetLength";
+    fn data_get(d: Ref, from: i64, count: i64, @ptr mut out: [u8]) = "CFDataGetBytes";
+    fn array_count(a: Ref) -> i64 = "CFArrayGetCount";
+    fn array_at(a: Ref, ix: i64) -> Ref = "CFArrayGetValueAtIndex";
+    fn url_from_path(alloc: Option<Ref>, path: Ref, style: i64, is_dir: u8) -> Option<Ref> = "CFURLCreateWithFileSystemPath";
+    fn url_from_text(alloc: Option<Ref>, text: Ref, base: Option<Ref>) -> Option<Ref> = "CFURLCreateWithString";
+    fn open_url(url: Ref, opened: Option<Ref>) -> i32 = "LSOpenCFURLRef";
+}
+
+pub extern service Md {
+    fn query_create(alloc: Option<Ref>, query: Ref, attrs: Option<Ref>, sort: Option<Ref>) -> Option<Ref> = "MDQueryCreate";
+    fn query_set_max(q: Ref, n: i64) = "MDQuerySetMaxCount";
+    fn query_execute(q: Ref, options: u64) -> u8 = "MDQueryExecute";
+    fn query_stop(q: Ref) = "MDQueryStop";
+    fn query_pause(q: Ref) = "MDQueryDisableUpdates";
+    fn query_resume(q: Ref) = "MDQueryEnableUpdates";
+    fn query_done(q: Ref) -> u8 = "MDQueryIsGatheringComplete";
+    fn query_count(q: Ref) -> i64 = "MDQueryGetResultCount";
+    fn query_at(q: Ref, ix: i64) -> Option<Ref> = "MDQueryGetResultAtIndex";
+    fn item_attr(item: Ref, name: Ref) -> Option<Ref> = "MDItemCopyAttribute";
+}
+
+pub extern service Ax {
+    fn trusted(options: Option<Ref>) -> u8 = "AXIsProcessTrustedWithOptions";
+    fn app_create(pid: i32) -> Ref = "AXUIElementCreateApplication";
+    fn set_timeout(el: Ref, seconds: f32) -> i32 = "AXUIElementSetMessagingTimeout";
+    fn copy_attr(el: Ref, name: Ref, mut out: u64) -> i32 = "AXUIElementCopyAttributeValue";
+    fn set_attr(el: Ref, name: Ref, value: Ref) -> i32 = "AXUIElementSetAttributeValue";
+    fn value_create(kind: u32, @ptr value: [f64]) -> Option<Ref> = "AXValueCreate";
+    fn value_get(v: Ref, kind: u32, @ptr mut out: [f64]) -> u8 = "AXValueGetValue";
+}
+
+/// Core Graphics en ImageIO.
+pub extern service Cg {
+    fn source_from_url(url: Ref, options: Option<Ref>) -> Option<Ref> = "CGImageSourceCreateWithURL";
+    fn thumbnail(source: Ref, ix: u64, options: Option<Ref>) -> Option<Ref> = "CGImageSourceCreateThumbnailAtIndex";
+    fn width(image: Ref) -> u64 = "CGImageGetWidth";
+    fn height(image: Ref) -> u64 = "CGImageGetHeight";
+    fn provider(image: Ref) -> Ref = "CGImageGetDataProvider";
+    fn copy_data(provider: Ref) -> Option<Ref> = "CGDataProviderCopyData";
+    fn rgb() -> Ref = "CGColorSpaceCreateDeviceRGB";
+    /// Met `memory` 0 beheert macOS het geheugen zelf.
+    fn canvas(memory: u64, w: u64, h: u64, bits: u64, stride: u64, space: Ref, info: u32) -> Option<Ref> = "CGBitmapContextCreate";
+    /// De rechthoek als losse getallen: Blood 0.0.19 geeft een struct van vier f64 verkeerd door.
+    /// Op Apple-chips is dat dezelfde aanroep, op Intel niet.
+    fn draw(canvas: Ref, x: f64, y: f64, w: f64, h: f64, image: Ref) = "CGContextDrawImage";
+    fn snapshot(canvas: Ref) -> Option<Ref> = "CGBitmapContextCreateImage";
+}
+
+pub extern service Libc {
+    /// `path` eindigt op een nulbyte.
+    fn lstat(@ptr path: [u8], @ptr mut out: [i64]) -> i32 = "lstat";
+}
+
+pub extern service Keys {
+    fn event_create(source: Option<Ref>, key: u16, down: u8) -> Option<Ref> = "CGEventCreateKeyboardEvent";
+    fn event_set_flags(e: Ref, flags: u64) = "CGEventSetFlags";
+    fn event_post(tap: u32, e: Ref) = "CGEventPost";
+}
+
+pub extern service Objc {
+    fn pool_push() -> Ref = "objc_autoreleasePoolPush";
+    fn pool_pop(p: Ref) = "objc_autoreleasePoolPop";
+
+    @objc_class("NSPasteboard") fn pasteboard_class() -> Ref;
+    @objc("generalPasteboard") fn general_pasteboard(c: Ref) -> Ref;
+    @objc("changeCount") fn change_count(pb: Ref) -> i64;
+    @objc("stringForType:") fn string_for_type(pb: Ref, kind: Ref) -> Option<Ref>;
+    @objc("types") fn types(pb: Ref) -> Option<Ref>;
+    @objc("containsObject:") fn contains(a: Ref, x: Ref) -> u8;
+    @objc("clearContents") fn clear_contents(pb: Ref) -> i64;
+    @objc("setString:forType:") fn set_string(pb: Ref, s: Ref, kind: Ref) -> u8;
+
+    @objc_class("NSWorkspace") fn workspace_class() -> Ref;
+    @objc("sharedWorkspace") fn shared_workspace(c: Ref) -> Ref;
+    @objc("frontmostApplication") fn frontmost(ws: Ref) -> Option<Ref>;
+    @objc("processIdentifier") fn pid(app: Ref) -> i32;
+    @objc("localizedName") fn localized_name(x: Ref) -> Option<Ref>;
+    @objc("activateFileViewerSelectingURLs:") fn reveal(ws: Ref, urls: Ref);
+
+    @objc("accessibilityDisplayShouldReduceMotion") fn reduce_motion(ws: Ref) -> u8;
+
+    @objc_class("NSApplication") fn application_class() -> Ref;
+    @objc("sharedApplication") fn shared_application(c: Ref) -> Ref;
+    @objc("windows") fn app_windows(app: Ref) -> Ref;
+    @objc("setAlphaValue:") fn set_alpha(window: Ref, alpha: f64);
+    @objc("orderOut:") fn order_out(window: Ref, sender: Option<Ref>);
+    @objc("orderFrontRegardless") fn order_front(window: Ref);
+    @objc("makeKeyWindow") fn make_key(window: Ref);
+    @objc("setAnimationBehavior:") fn set_animation(window: Ref, kind: i64);
+
+    @objc_class("NSFileManager") fn file_manager_class() -> Ref;
+    @objc("defaultManager") fn default_manager(c: Ref) -> Ref;
+    @objc("displayNameAtPath:") fn display_name(fm: Ref, path: Ref) -> Option<Ref>;
+
+    @objc_class("NSScreen") fn screen_class() -> Ref;
+    @objc("screens") fn screens(c: Ref) -> Ref;
+    @objc("frame") fn screen_frame(s: Ref) -> Rect;
+    @objc("visibleFrame") fn screen_visible(s: Ref) -> Rect;
+
+    @objc_class("NSEvent") fn event_class() -> Ref;
+    @objc("mouseLocation") fn mouse(c: Ref) -> Point;
+    @objc("eventWithCGEvent:") fn event_from(c: Ref, e: Ref) -> Option<Ref>;
+    @objc("charactersIgnoringModifiers") fn event_text(e: Ref) -> Option<Ref>;
+
+    @objc_class("SMAppService") fn login_class() -> Ref;
+    @objc("mainAppService") fn login_item(c: Ref) -> Ref;
+    @objc("status") fn login_status(item: Ref) -> i64;
+    @objc("registerAndReturnError:") fn login_on(item: Ref, error: Option<Ref>) -> u8;
+    @objc("unregisterAndReturnError:") fn login_off(item: Ref, error: Option<Ref>) -> u8;
+
+    @objc_class("NSNumber") fn number_class() -> Ref;
+    @objc("numberWithBool:") fn number_bool(c: Ref, v: bool) -> Ref;
+    @objc_class("NSDictionary") fn dictionary_class() -> Ref;
+    @objc("dictionaryWithObject:forKey:") fn dictionary(c: Ref, value: Ref, key: Ref) -> Ref;
+    @objc("numberWithLongLong:") fn number_int(c: Ref, v: i64) -> Ref;
+    @objc_class("NSMutableDictionary") fn mutable_dictionary_class() -> Ref;
+    @objc("dictionary") fn new_dictionary(c: Ref) -> Ref;
+    @objc("setObject:forKey:") fn put(d: Ref, value: Ref, key: Ref);
+    @objc_class("NSMutableArray") fn mutable_array_class() -> Ref;
+    @objc("array") fn new_array(c: Ref) -> Ref;
+    @objc("addObject:") fn append(a: Ref, x: Ref);
+
+    @objc_class("NSBundle") fn bundle_class() -> Ref;
+    @objc("mainBundle") fn main_bundle(c: Ref) -> Ref;
+    @objc("executablePath") fn executable_path(b: Ref) -> Option<Ref>;
+
+    @objc("alloc") fn alloc(c: Ref) -> Ref;
+    @objc("init") fn init(o: Ref) -> Ref;
+    @objc_class("VNRecognizeTextRequest") fn text_request_class() -> Ref;
+    @objc("setAutomaticallyDetectsLanguage:") fn detect_language(request: Ref, on: bool);
+    @objc_class("VNImageRequestHandler") fn image_handler_class() -> Ref;
+    @objc("initWithURL:options:") fn init_with_url(handler: Ref, url: Ref, options: Ref) -> Ref;
+    @objc("performRequests:error:") fn perform(handler: Ref, requests: Ref, err: Option<Ref>) -> u8;
+    @objc("results") fn results(request: Ref) -> Option<Ref>;
+    @objc("topCandidates:") fn candidates(line: Ref, max: u64) -> Ref;
+    @objc("string") fn string(candidate: Ref) -> Option<Ref>;
+
+    @objc_class("NSTask") fn task_class() -> Ref;
+    @objc("launchedTaskWithLaunchPath:arguments:") fn launch(c: Ref, path: Ref, args: Ref) -> Ref;
+    @objc("isRunning") fn is_running(task: Ref) -> u8;
+    @objc("terminationStatus") fn exit_status(task: Ref) -> i32;
+    @objc("terminate") fn terminate(task: Ref);
+
+    @objc_class("NSData") fn data_class() -> Ref;
+    @objc("dataWithContentsOfFile:") fn data_from_file(c: Ref, path: Ref) -> Option<Ref>;
+    @objc("dataForType:") fn data_for_type(pb: Ref, kind: Ref) -> Option<Ref>;
+    @objc("setData:forType:") fn set_data(pb: Ref, data: Ref, kind: Ref) -> u8;
+    @objc_class("NSBitmapImageRep") fn bitmap_class() -> Ref;
+    @objc("imageRepWithData:") fn bitmap_from(c: Ref, data: Ref) -> Option<Ref>;
+    @objc("representationUsingType:properties:") fn encoded(bitmap: Ref, kind: u64, properties: Ref) -> Option<Ref>;
+    @objc("pixelsWide") fn pixels_wide(bitmap: Ref) -> i64;
+    @objc("pixelsHigh") fn pixels_high(bitmap: Ref) -> i64;
+
+    @objc("runningApplications") fn running_apps(ws: Ref) -> Ref;
+    @objc("activationPolicy") fn policy(app: Ref) -> i64;
+    @objc("bundleIdentifier") fn bundle_id(app: Ref) -> Option<Ref>;
+
+    @objc_class("NSArray") fn array_class() -> Ref;
+    @objc("arrayWithObject:") fn array_of(c: Ref, value: Ref) -> Ref;
+}
+
+/// Een nieuwe CFString; de aanroeper geeft hem vrij.
+pub fn string_create(s: str) -> Ref needs { Cf } {
+    // Een `str` is altijd geldige UTF-8, dus nil komt hier niet voor.
+    Cf.string_create(.None, s, UTF8, 0)
+}
+
+/// De tekst van een CFString, of `.None` als hij er niet is.
+pub fn string_text(maybe: Option<Ref>) -> Option<str> needs { Cf } {
+    let .Some(s) = maybe else { return .None }
+    let cap = Cf.string_max_size(Cf.string_length(s), UTF8) + 1
+    let buf: Vec<u8> = [0 for _ in 0..cap.to_u64()]
+    if Cf.string_get(s, mut buf.items.slice_mut(0, cap.to_u64()), cap, UTF8) == 0 { return .None }
+    let n: u64 = 0
+    while buf[n] != 0 { n += 1 }
+    buf.truncate(n)
+    try { .Some(std.text.from_utf8(buf)?) } catch { std.Malformed { .. } => .None }
+}
+
+/// Waar het programma zelf staat.
+pub fn executable() -> str needs { Cf, Objc } { string_text(Objc.executable_path(Objc.main_bundle(Objc.bundle_class()))) ?? "" }
+
+/// De talen van macOS op volgorde van voorkeur, zoals "nl-NL".
+pub fn languages() -> Vec<str> needs { Cf } {
+    let out: Vec<str> = []
+    let .Some(list) = Cf.languages() else { return out }
+    defer Cf.release(list)
+    for i in 0..Cf.array_count(list) { if string_text(.Some(Cf.array_at(list, i))) is .Some(name) { out.push(name) } }
+    out
+}
+
+/// De tekst in een afbeelding, een regel per gevonden regel. Vision doet dit op de Mac zelf.
+pub fn text_in_image(path: str) -> str needs { Cf, Objc } {
+    let out: str = ""
+    let cf = string_create(path)
+    defer Cf.release(cf)
+    let .Some(url) = Cf.url_from_path(.None, cf, 0, 0) else { return out }
+    defer Cf.release(url)
+    let request = Objc.init(Objc.alloc(Objc.text_request_class()))
+    Objc.detect_language(request, true)
+    let handler = Objc.init_with_url(Objc.alloc(Objc.image_handler_class()), url, Objc.new_dictionary(Objc.mutable_dictionary_class()))
+    if Objc.perform(handler, Objc.array_of(Objc.array_class(), request), .None) == 0 { return out }
+    let .Some(lines) = Objc.results(request) else { return out }
+    for i in 0..Cf.array_count(lines) {
+        let best = Objc.candidates(Cf.array_at(lines, i), 1)
+        if Cf.array_count(best) == 0 { continue }
+        if string_text(Objc.string(Cf.array_at(best, 0))) is .Some(line) {
+            if out.len() > 0 { out.push("\n") }
+            out.push(line)
+        }
+    }
+    out
+}
+
+/// De bytes van een CFData of NSData.
+pub fn data_bytes(data: Ref) -> Vec<u8> needs { Cf } {
+    let n = Cf.data_length(data)
+    let out: Vec<u8> = [0 for _ in 0..n.to_u64()]
+    if n > 0 { Cf.data_get(data, 0, n, mut out.items.slice_mut(0, n.to_u64())) }
+    out
+}
+
+/// De waarde van een toegankelijkheidsattribuut; de aanroeper geeft hem vrij.
+pub fn ax_attr(el: Ref, name: str) -> Option<Ref> needs { Cf, Ax } {
+    let key = string_create(name)
+    defer Cf.release(key)
+    let out: u64 = 0
+    if Ax.copy_attr(el, key, mut out) != 0 || out == 0 { return .None }
+    .Some(Ref { raw: out })
+}
+
+/// Zet een toegankelijkheidsattribuut; onwaar als de app dat weigert.
+pub fn ax_set(el: Ref, name: str, value: Ref) -> bool needs { Cf, Ax } {
+    let key = string_create(name)
+    defer Cf.release(key)
+    Ax.set_attr(el, key, value) == 0
+}
+
+/// Het soort paar in een AXValue.
+const AX_POINT: u32 = 1
+const AX_SIZE: u32 = 2
+
+fn ax_pair(el: Ref, name: str, kind: u32) -> Option<(f64, f64)> needs { Cf, Ax } {
+    let .Some(value) = ax_attr(el, name) else { return .None }
+    defer Cf.release(value)
+    let pair: [f64; 2] = [0.0, 0.0]
+    if Ax.value_get(value, kind, mut pair) == 0 { return .None }
+    .Some((pair[0], pair[1]))
+}
+
+fn ax_set_pair(el: Ref, name: str, kind: u32, x: f64, y: f64) -> bool needs { Cf, Ax } {
+    let pair: [f64; 2] = [x, y]
+    let .Some(value) = Ax.value_create(kind, pair) else { return false }
+    defer Cf.release(value)
+    ax_set(el, name, value)
+}
+
+/// Plaats en maat van een venster, met de oorsprong linksboven op het hoofdscherm.
+pub fn ax_frame(window: Ref) -> Option<Rect> needs { Cf, Ax } {
+    let .Some(at) = ax_pair(window, "AXPosition", AX_POINT) else { return .None }
+    let .Some(size) = ax_pair(window, "AXSize", AX_SIZE) else { return .None }
+    .Some(Rect { x: at.0, y: at.1, w: size.0, h: size.1 })
+}
+
+/// Zet een venster op `r`. De maat gaat er twee keer in: macOS begrenst hem op het scherm waar het
+/// venster op dat moment staat.
+pub fn ax_set_frame(window: Ref, r: Rect) -> bool needs { Cf, Ax } {
+    let _ = ax_set_pair(window, "AXSize", AX_SIZE, r.w, r.h)
+    let moved = ax_set_pair(window, "AXPosition", AX_POINT, r.x, r.y)
+    let sized = ax_set_pair(window, "AXSize", AX_SIZE, r.w, r.h)
+    moved || sized
+}
+
+/// Een tussenstap naar `r`: goedkoper dan `ax_set_frame`, maar macOS kan de maat nog begrenzen.
+pub fn ax_step_frame(window: Ref, r: Rect) -> bool needs { Cf, Ax } {
+    let moved = ax_set_pair(window, "AXPosition", AX_POINT, r.x, r.y)
+    let sized = ax_set_pair(window, "AXSize", AX_SIZE, r.w, r.h)
+    moved || sized
+}
+
+/// Zet de eigen animatie van macOS uit: Redlight beweegt zijn paneel zelf.
+pub fn plain_windows() needs { Cf, Objc } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let list = Objc.app_windows(Objc.shared_application(Objc.application_class()))
+    // NSWindowAnimationBehaviorNone
+    for i in 0..Cf.array_count(list) { Objc.set_animation(Cf.array_at(list, i), 2) }
+}
+
+/// Hoe doorzichtig het paneel is.
+pub fn window_alpha(alpha: f64) needs { Cf, Objc } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let list = Objc.app_windows(Objc.shared_application(Objc.application_class()))
+    for i in 0..Cf.array_count(list) { Objc.set_alpha(Cf.array_at(list, i), alpha) }
+}
+
+/// Geeft het paneel de toetsen, of geeft ze terug aan de vorige app terwijl het zichtbaar blijft.
+pub fn window_focus(take: bool) needs { Cf, Objc } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let list = Objc.app_windows(Objc.shared_application(Objc.application_class()))
+    for i in 0..Cf.array_count(list) {
+        let window = Cf.array_at(list, i)
+        if take { Objc.make_key(window) } else { Objc.order_out(window, .None); Objc.order_front(window) }
+    }
+}
+
+/// Of de gebruiker in macOS om minder beweging heeft gevraagd.
+pub fn less_motion() -> bool needs { Objc } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    Objc.reduce_motion(Objc.shared_workspace(Objc.workspace_class())) != 0
+}
+
+/// Een toets op het toetsenbord: zijn code en het teken dat hij zonder hulptoetsen geeft.
+pub struct KeyCap { pub code: u32, pub text: str }
+
+/// De toets die in de huidige toetsenbordindeling het teken `ch` geeft.
+pub fn key_for(ch: u32) -> Option<KeyCap> needs { Cf, Objc, Keys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let .Some(wanted) = scalar(ch) else { return .None }
+    // De codes tot en met 50 zijn het gewone deel van het toetsenbord; de rest is cijferblok en F-toetsen.
+    for code in 0u32..51u32 {
+        let .Some(raw) = Keys.event_create(.None, code.to_u16(), 1) else { continue }
+        // Anders tellen de hulptoetsen mee die nu zijn ingedrukt.
+        Keys.event_set_flags(raw, 0)
+        let event = Objc.event_from(Objc.event_class(), raw)
+        Cf.release(raw)
+        let .Some(e) = event else { continue }
+        if string_text(Objc.event_text(e)) is .Some(text) && text == wanted { return .Some(KeyCap { code, text }) }
+    }
+    .None
+}
+
+/// Het teken `ch` als tekst, of `.None` als geen toets het kan geven.
+fn scalar(ch: u32) -> Option<str> {
+    let bytes: Vec<u8> = if ch < 0x80 { [ch.to_u8()] }
+        else if ch < 0x800 { [(0xc0 | ch >> 6).to_u8(), (0x80 | ch & 63).to_u8()] }
+        else if ch < 0x10000 { [(0xe0 | ch >> 12).to_u8(), (0x80 | ch >> 6 & 63).to_u8(), (0x80 | ch & 63).to_u8()] }
+        else { return .None }
+    try { .Some(std.text.from_utf8(bytes)?) } catch { std.Malformed { .. } => .None }
+}
+
+/// Of Redlight start bij het inloggen; `Waiting` betekent dat de gebruiker dat nog moet goedkeuren.
+@derive(Copy, Eq, Show)
+pub enum Login { Off, On, Waiting }
+
+pub fn login() -> Login needs { Objc } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    match Objc.login_status(Objc.login_item(Objc.login_class())) { 1 => .On, 2 => .Waiting, _ => .Off }
+}
+
+/// Zet starten bij het inloggen aan of uit. Onwaar als macOS dat weigert.
+pub fn set_login(on: bool) -> bool needs { Objc } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let item = Objc.login_item(Objc.login_class())
+    (if on { Objc.login_on(item, .None) } else { Objc.login_off(item, .None) }) != 0
+}

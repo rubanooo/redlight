@@ -1,0 +1,106 @@
+/// Redlight: een launcher voor macOS.
+namespace redlight
+
+const WINDOW: ui.app.Main = ui.app.MAIN
+/// Zo vaak kijkt Redlight naar het klembord, in milliseconden.
+const WATCH: u64 = 400
+
+fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    let (x, y, w, h) = s.place()
+    sh.window_with(WINDOW, "Redlight", ui.app.WindowSpec {
+        kind: .FloatingPanel { size: ui.app.Size.new(w, h), origin: .Some(ui.app.Point.new(x, y)), close: .Hide, visible: s.on_screen() }
+        motion: s.motion
+    })
+    sh.on_change { info => .Focused { on: info.focused } }
+    // Vaker dan het scherm ververst, zodat elk beeld op 120 Hz een nieuwe stand krijgt.
+    if !s.height.still() || !s.opened.still() { sh.every("grow", std.time.millis(4), .Grow) }
+    if s.look.due || s.look.task is .Some(_) || s.fetch.task is .Some(_) || s.job is .Some(_) { sh.every("tick", std.time.millis(50), .Tick) }
+    if s.scroll != s.scroll_to { sh.every("glide", std.time.millis(8), .Glide) }
+    if s.slide is .Some(_) { sh.every("slide", std.time.millis(8), .Slide) }
+    if s.search.active() { sh.every("search", std.time.millis(30), .PollSearch) }
+}
+
+/// Stelt het venster eenmalig in.
+fn set_up(mut w: ui.Window) needs { ui.WindowHost } {
+    let _ = w.set_dock_icon_visible(false)
+    let _ = w.set_glass(ui.GlassKnobs { tint_rgb: 0x0c0c0e, tint_alpha: 0.6, ..ui.GlassKnobs.glass(.Regular, RADIUS) })
+}
+
+/// Met `--open` verschijnt het paneel meteen bij het starten.
+fn opens_now() -> bool needs { std.sys.Env } {
+    for arg in std.os.args() { if arg == "--open" { return true } }
+    false
+}
+
+fn start() -> u8 needs { ui.WindowHost, mac.Cf, mac.Cg, mac.Md, mac.Objc, mac.Ax, mac.Keys, mac.Libc, std.sys.Host } {
+    // Zo start Redlight zichzelf om tekst uit een afbeelding te lezen, zie `shots.read_text`.
+    let args = std.os.args()
+    for i in 0..args.len() {
+        if args[i] == "--lees" && i + 2 < args.len() { shots.recognize(args[i + 1], args[i + 2]); return 0 }
+    }
+    let home = std.sys.Env.var("HOME") ?? ""
+    let dir = data_dir(home)
+    // Lukt dit niet, dan meldt het paneel dat zodra er iets te bewaren is.
+    let _ = disk.folder(dir)
+    let s = State {
+        lang: lang.system()
+        history: clipboard.load(dir), prefs: settings.load(dir), usage: usage.load(dir)
+        fetch: rates.Fetch { rates: rates.load(dir) }, home: move home
+    }
+    preview.sweep(dir)
+    s.commands = keys.all(s.prefs.layouts)
+    load_apps(mut s)
+    refresh(mut s)
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    r.set_quit_policy(.Explicit)
+    // Het klembord loopt via deze wachttijd en niet via een bericht: elk bericht tekent het venster
+    // opnieuw, ook als het weg is, en dan geeft macOS het grafische geheugen nooit terug.
+    r.set_idle_wait_ms(WATCH)
+    let watched: u64 = 0
+    let ready = false
+    let alpha: f32 = 1.0
+    while r.next(
+        mut s,
+        |s: State, mut sh| { shell(s, mut sh) },
+        |_id, s: State, mut v| { view(s, mut v) },
+        |mut s: State, move msg, mut cmds| { update(mut s, move msg, mut cmds) },
+    ) {
+        if ready && s.alpha() != alpha {
+            alpha = s.alpha()
+            mac.window_alpha(alpha.to_f64())
+        }
+        if ready && !(s.focus is .Fine) {
+            if s.on_screen() { mac.window_focus(s.focus is .Take) }
+            s.focus = .Fine
+        }
+        if ready && s.keys_changed {
+            s.keys_changed = false
+            let refused: Vec<str> = []
+            // Tijdens het opnemen staan ze uit, anders vangt macOS de toetsen eerder weg.
+            let on = s.recording is .None
+            let _ = r.with_window(WINDOW) { mut w => refused = keys.register(mut w, s.prefs.binds, s.commands, on) }
+            if refused.len() > 0 {
+                r.send(mut s, WINDOW, .Refused { keys: move refused }) { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) }
+            }
+        }
+        if ready && std.mem.take(mut s.look.fresh) is .Some(pic) {
+            let image = s.look.image
+            let _ = r.with_window(WINDOW) { mut w => image = w.replace_image(image, pic.rgba, pic.w, pic.h) }
+            r.send(mut s, WINDOW, .Uploaded { image }) { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) }
+        }
+        if ready && std.sys.Clock.now() >= watched {
+            watched = std.sys.Clock.now() + WATCH * 1_000_000
+            if watch(mut s) { r.invalidate(WINDOW) }
+        }
+        if ready { continue }
+        ready = r.with_window(WINDOW) { mut w => set_up(mut w) }
+        if ready { mac.plain_windows() }
+        if ready && opens_now() { r.send(mut s, WINDOW, .Toggle { page: .Search }) { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) } }
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, mac.Cf, mac.Cg, mac.Md, mac.Objc, mac.Ax, mac.Keys, mac.Libc, std.sys.Host } { start() }
+}

@@ -1,0 +1,53 @@
+/// Onthoudt wat je vaak en kort geleden opende, zodat dat bovenaan komt.
+namespace redlight.usage
+
+@derive(Eq, Show, std.Json)
+pub struct Use { pub key: str, pub score: f64, pub last: i64 }
+
+@derive(Eq, Show, std.Json)
+pub struct Usage { pub items: Vec<Use> = [] }
+
+const WEEK: f64 = 604_800.0
+const MAX_ITEMS: u64 = 500
+
+/// Elke keer openen telt voor één; na een week is daar de helft van over.
+fn Use.now(u: Use, now: i64) -> f64 {
+    let age = if now > u.last { (now - u.last).to_f64() } else { 0.0 }
+    u.score * std.f64.pow(0.5, age / WEEK)
+}
+
+/// Hoe vaak `key` de laatste tijd is geopend, afgezwakt met de tijd; 0 als het onbekend is.
+pub fn Usage.weight(s: Usage, key: str, now: i64) -> f64 {
+    for u in s.items { if u.key == key { return u.now(now) } }
+    0.0
+}
+
+/// Telt dat `key` net is geopend.
+pub fn Usage.touch(mut s: Usage, key: str, now: i64) {
+    let kept: Vec<Use> = [Use { key: key.clone(), score: s.weight(key, now) + 1.0, last: now }]
+    for u in s.items { if u.key != key { kept.push(u.clone()) } }
+    if kept.len() > MAX_ITEMS {
+        std.slice.sort_by(mut kept, |a: Use, b: Use| -> std.Ordering { heavier(a.now(now), b.now(now)) })
+        kept.truncate(MAX_ITEMS)
+    }
+    s.items = move kept
+}
+
+/// De sleutels op volgorde van gebruik, het laatst geopende eerst.
+pub fn Usage.latest(s: Usage) -> Vec<str> {
+    let all: Vec<Use> = []
+    for u in s.items { all.push(u.clone()) }
+    std.slice.sort_by(mut all, |a: Use, b: Use| -> std.Ordering { heavier(a.last.to_f64(), b.last.to_f64()) })
+    let out: Vec<str> = []
+    for u in all { out.push(u.key.clone()) }
+    out
+}
+
+fn heavier(a: f64, b: f64) -> std.Ordering { if a > b { .Less } else if a < b { .Greater } else { .Equal } }
+
+pub fn load(dir: str) -> Usage needs { std.sys.Fs } {
+    let .Some(text) = redlight.disk.read(dir, "usage.json") else { return Usage {} }
+    try { std.json.decode<Usage>(text)? } catch { std.json.Bad { .. } => Usage {} }
+}
+
+pub fn save(s: Usage, dir: str) -> bool needs { std.sys.Fs } { redlight.disk.write(dir, "usage.json", std.json.encode(s)) }

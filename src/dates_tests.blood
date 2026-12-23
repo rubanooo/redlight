@@ -1,0 +1,49 @@
+namespace redlight.dates
+
+// Woensdag 23 december 2026.
+const TODAY: i64 = 20_810
+
+fn say(text: str) -> str {
+    match find(text, TODAY) {
+        .Some(.Day { day }) => shown(day, .Dutch)
+        .Some(.Span { days }) => count(days, .Dutch)
+        .None => "geen"
+    }
+}
+
+test "rekent met datums" {
+    assert say("vandaag") == "woensdag 23 december 2026"
+    assert say("vandaag + 3 weken") == "woensdag 13 januari 2027"
+    assert say("31-01-2027 + 1 maand") == "zondag 28 februari 2027"
+    assert say("over 10 dagen") == "zaterdag 2 januari 2027"
+    assert say("2 weken geleden") == "woensdag 9 december 2026"
+    assert say("maandag") == "maandag 28 december 2026"
+    assert say("1 mei") == "zaterdag 1 mei 2027"
+}
+
+test "telt dagen" {
+    assert say("dagen tot kerst") == "2 dagen"
+    assert say("dagen tot 1-1") == "9 dagen"
+    assert say("25-12-2026 - vandaag") == "2 dagen"
+    assert in_weeks(9, .Dutch) == "1 week en 2 dagen"
+}
+
+test "laat sommen en gewone tekst met rust" {
+    assert say("25-12") == "geen"
+    assert say("5 - 3") == "geen"
+    assert say("maandag rapport") == "geen"
+    assert say("31-02-2027") == "geen"
+    assert say("mail") == "geen"
+}
+
+test "verstaat en spreekt Engels" {
+    assert say("in 3 weeks") == say("over 3 weken")
+    assert say("2 weeks ago") == say("2 weken geleden")
+    assert say("days until christmas") == "2 dagen"
+    assert say("december 25") == say("25 december")
+    assert say("tomorrow") == say("morgen")
+    assert say("friday") == say("vrijdag")
+    assert shown(TODAY, .English) == "Wednesday 23 December 2026"
+    assert distance(TODAY - 1, TODAY, .English) == "1 day ago"
+    assert in_weeks(9, .English) == "1 week and 2 days"
+}

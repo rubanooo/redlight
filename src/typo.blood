@@ -1,0 +1,44 @@
+/// Vergeeft typfouten: "chroem" vindt Chrome.
+namespace redlight.typo
+
+/// Zoveel fouten mogen er in een woord van `len` letters zitten.
+fn allowed(len: u64) -> u64 { if len < 4 { 0 } else if len < 8 { 1 } else { 2 } }
+
+/// Het kleinste aantal fouten tussen `text` en het begin van een woord in `name`, of `.None` als
+/// het er te veel zijn. Een letter te veel, te weinig, anders of omgewisseld telt voor één.
+pub fn distance(text: str, name: str) -> Option<u64> {
+    let needle = std.text.lower(std.text.trim(text))
+    let best = allowed(needle.len()) + 1
+    let hay = std.text.lower(name)
+    let words = std.text.split_whitespace(hay)
+    words.push(hay)
+    for word in words {
+        let d = to_prefix(needle, word)
+        if d < best { best = d }
+    }
+    if best <= allowed(needle.len()) { .Some(best) } else { .None }
+}
+
+fn min(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+
+/// De afstand van `a` tot het best passende begin van `b`.
+fn to_prefix(a: [u8], b: [u8]) -> u64 {
+    // `rows[i][j]` is de afstand tussen de eerste i letters van a en de eerste j van b.
+    let width = min(b.len, a.len + 3) + 1
+    let older: Vec<u64> = [0 for _ in 0..width]
+    let above: Vec<u64> = [j for j in 0..width]
+    for i in 1..a.len + 1 {
+        let row: Vec<u64> = [i]
+        for j in 1..width {
+            let same = a[i - 1] == b[j - 1]
+            let d = min(min(above[j], row[j - 1]) + 1, above[j - 1] + (if same { 0u64 } else { 1u64 }))
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] { d = min(d, older[j - 2] + 1) }
+            row.push(d)
+        }
+        older = move above
+        above = move row
+    }
+    let best = above[0]
+    for d in above { best = min(best, d) }
+    best
+}

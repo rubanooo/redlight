@@ -1,0 +1,24 @@
+/// De taal van Redlight: Nederlands of Engels, net als macOS.
+namespace redlight.lang
+
+@derive(Copy, Eq, Show)
+pub enum Lang { Dutch, English }
+
+/// Kiest de tekst in de taal van nu. Beide staan bij elkaar op de plek waar ze te zien zijn.
+pub fn Lang.say(l: Lang, nl: str, en: str) -> str { if l is .Dutch { nl.clone() } else { en.clone() } }
+
+/// Een naam in beide talen.
+pub struct Name { pub nl: str, pub en: str }
+
+/// De eerste taal uit `wanted` die Redlight kent, zoals "en-NL"; anders Engels.
+pub fn choose(wanted: Vec<str>) -> Lang {
+    for name in wanted {
+        let code = std.text.lower(name)
+        if code == "nl" || code.starts_with("nl-") || code.starts_with("nl_") { return .Dutch }
+        if code == "en" || code.starts_with("en-") || code.starts_with("en_") { return .English }
+    }
+    .English
+}
+
+/// De taal die bij de voorkeur in macOS past.
+pub fn system() -> Lang needs { redlight.mac.Cf } { choose(redlight.mac.languages()) }

@@ -1,0 +1,96 @@
+namespace redlight.calc
+
+fn shown(s: str) -> str {
+    match answer(s) {
+        .Some(a) => a.shown()
+        .None => "geen"
+    }
+}
+
+test "rekent met de juiste volgorde" {
+    assert shown("2+3*4") == "14"
+    assert shown("(2+3)*4") == "20"
+    assert shown("-2^2") == "-4"
+    assert shown("2^3^2") == "512"
+    assert shown("2^-1") == "0,5"
+    assert shown("10/4=") == "2,5"
+    assert shown("7 mod 3") == "1"
+    assert shown("8 - 3 - 2") == "3"
+}
+
+test "leest nederlandse en engelse getallen" {
+    assert shown("1,5+1") == "2,5"
+    assert shown("1.5+1") == "2.5"
+    assert shown("1.234,5*2") == "2.469"
+    assert shown("1,234.5*2") == "2,469"
+    assert shown("1.000.000/2") == "500.000"
+    assert shown("0,1+0,2") == "0,3"
+}
+
+test "rekent met procenten" {
+    assert shown("20% van 50") == "10"
+    assert shown("100+21%") == "121"
+    assert shown("100-21%") == "79"
+    assert shown("5%") == "0,05"
+}
+
+test "kent functies en tekens" {
+    assert shown("sqrt(16)") == "4"
+    assert shown("wortel 9 + 1") == "4"
+    assert shown("√16") == "4"
+    assert shown("3 × 4 ÷ 2") == "6"
+    assert shown("3x4") == "12"
+    assert shown("2(3+4)") == "14"
+    assert shown("2pi") == "6,28318530718"
+    assert shown("log(1000)") == "3"
+}
+
+test "laat gewone zoektermen met rust" {
+    assert shown("42") == "geen"
+    assert shown("e") == "geen"
+    assert shown("safari") == "geen"
+    assert shown("") == "geen"
+    assert shown("2+") == "geen"
+    assert shown("1/0") == "geen"
+    assert shown("(1+2") == "geen"
+    assert shown("excel 2") == "geen"
+    assert shown("---") == "geen"
+}
+
+test "toont grote en kleine uitkomsten" {
+    assert shown("12345678*1000") == "12.345.678.000"
+    assert shown("10^20") == "1e20"
+    assert shown("1/1000") == "0,001"
+    assert (answer("1000*1,5") ?? Answer { value: 0.0, point: false }).plain() == "1500"
+    assert shown("1-1") == "0"
+}
+
+test "diep geneste invoer loopt niet vast" {
+    let s: str = ""
+    for _ in 0..300u64 { s.push_byte('(') }
+    assert shown(s) == "geen"
+}
+
+fn kind(s: str) -> str { (answer(s) ?? Answer { value: 0.0, point: false, kind: .None }).kind.name(.Dutch) }
+
+test "benoemt de som" {
+    assert kind("50*12.5") == "Product"
+    assert kind("1+2+3") == "Som"
+    assert kind("1+2*3") == "Berekening"
+    assert kind("100+21%") == "Percentage"
+    assert kind("20% van 50") == "Percentage"
+    assert kind("sqrt 9") == "Functie"
+}
+
+fn pretty(s: str) -> str {
+    let out: str = ""
+    for p in pieces(s) { out.push(if p.op { "[${p.text}]" } else { "${p.text}|" }) }
+    out
+}
+
+test "toont de som netjes" {
+    assert pretty("50*12.5") == "50|[×]12.5|"
+    assert pretty("3x-4 / 2=") == "3|[×]-4|[÷]2|"
+    assert pretty("20% van 50") == "20%|van|50|"
+    assert pretty("5 - 2") == "5|[−]2|"
+}

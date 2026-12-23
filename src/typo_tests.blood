@@ -1,0 +1,14 @@
+namespace redlight.typo
+
+test "vergeeft kleine fouten" {
+    assert distance("chroem", "Google Chrome") == .Some(1)
+    assert distance("spotfy", "Spotify") == .Some(1)
+    assert distance("calender", "Calendar") == .Some(1)
+    assert distance("instelingen", "Systeeminstellingen") is .None
+    assert distance("sytseem", "Systeeminstellingen") == .Some(1)
+}
+
+test "blijft streng bij korte of andere woorden" {
+    assert distance("abc", "abd") is .None
+    assert distance("mail", "Xcode") is .None
+}

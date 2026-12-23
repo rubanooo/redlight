@@ -1,0 +1,103 @@
+/// Het voorbeeld naast een gekozen bestand of klemborditem.
+namespace redlight.preview
+
+/// Wat er nu in beeld hoort of is.
+pub struct Preview {
+    /// Het pad van het bestand, of leeg.
+    pub path: str = ""
+    /// Het laden wacht even, zodat snel door de lijst lopen niets kost.
+    pub due: bool = false
+    /// Quick Look maakt een plaatje van het bestand.
+    pub task: Option<redlight.media.Task> = .None
+    /// Een geladen plaatje dat nog naar het venster moet.
+    pub fresh: Option<redlight.media.Picture> = .None
+    pub image: ui.ImageId = ui.ImageId.none()
+    /// De maat van het plaatje in beeld; 0 als er geen is.
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    /// Soort, grootte en datum.
+    pub facts: Vec<(str, str)> = []
+}
+
+const PICTURES: [str; 10] = ["png", "jpg", "jpeg", "gif", "heic", "webp", "tif", "tiff", "bmp", "icns"]
+/// Hiervan maakt Quick Look een zinvol plaatje.
+const LOOKS: [str; 28] = [
+    "pdf", "svg", "ai", "psd", "eps", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "pages", "numbers", "key"
+    "txt", "md", "csv", "json", "xml", "html", "rtf", "mp4", "mov", "m4v", "stl", "usdz", "dwg", "dxf"
+]
+const MAX_PIXELS: i64 = 560
+const MAX_BYTES: u64 = 80_000_000
+
+pub fn extension(path: str) -> str {
+    let name = redlight.spotlight.file_name(path)
+    let parts = std.text.split(name, ".")
+    if parts.len() < 2 { "" } else { std.text.lower(parts[parts.len() - 1]) }
+}
+
+fn has(list: [str], x: str) -> bool { for l in list { if l == x { return true } }; false }
+
+/// Wijst het voorbeeld naar `path`; het laden zelf komt later met `load`.
+pub fn Preview.point(mut p: Preview, path: str) needs { redlight.mac.Cf, redlight.mac.Objc } {
+    if p.path == path { return }
+    if p.task is .Some(t) { t.forget(); p.task = .None }
+    p.path = path.clone()
+    p.due = path.len() > 0
+    p.fresh = .None
+    p.w = 0.0
+    p.h = 0.0
+    p.facts.clear()
+}
+
+/// Ruimt plaatjes op die zijn blijven liggen toen Redlight stopte.
+pub fn sweep(dir: str) needs { std.sys.Fs } {
+    let files = try { std.sys.Fs.list("$dir/preview")? } catch { std.sys.IoError { .. } => return }
+    for f in files { if f.name.ends_with(".png") { let _ = redlight.disk.remove("$dir/preview/${f.name}") } }
+}
+
+/// Begint met laden: feiten meteen, plaatjes direct of via Quick Look.
+pub fn Preview.load(mut p: Preview, dir: str, today: i64, l: redlight.lang.Lang) needs { redlight.mac.Cf, redlight.mac.Cg, redlight.mac.Objc, redlight.mac.Libc, std.sys.Fs } {
+    p.due = false
+    let st = try { std.sys.Fs.stat(p.path)? } catch { std.sys.IoError { .. } => { p.facts.push(("Status", l.say("Niet gevonden", "Not found"))); return } }
+    let ext = extension(p.path)
+    let folder = st.kind is .Dir
+    p.facts.push((l.say("Soort", "Kind"), if folder { l.say("Map", "Folder") } else if ext.len() > 0 { std.text.upper(ext) } else { l.say("Bestand", "File") }))
+    if !folder { p.facts.push((l.say("Grootte", "Size"), size(st.len))) }
+    let day = st.modified.ns / 86_400_000_000_000
+    p.facts.push((l.say("Gewijzigd", "Modified"), "${redlight.dates.plain(day)}, ${redlight.dates.distance(day, today, l)}"))
+    if folder || st.len > MAX_BYTES { return }
+    if redlight.media.in_cloud(p.path) { p.facts.push((l.say("Plek", "Location"), l.say("Alleen in de cloud", "Only in the cloud"))); return }
+    if has(PICTURES, ext) { p.show(redlight.media.picture(p.path, MAX_PIXELS)); return }
+    if has(LOOKS, ext) {
+        // Zonder map kan Quick Look niets bewaren; dan blijft het bij het pictogram.
+        if !redlight.disk.folder("$dir/preview") { return }
+        p.task = .Some(redlight.media.launch("/usr/bin/qlmanage", ["-t", "-s", "$MAX_PIXELS", "-o", "$dir/preview", p.path.clone()]))
+    }
+}
+
+/// Haalt het plaatje van Quick Look op zodra dat klaar is.
+pub fn Preview.poll(mut p: Preview, dir: str) needs { redlight.mac.Cf, redlight.mac.Cg, redlight.mac.Objc, std.sys.Fs } {
+    let .Some(t) = p.task else { return }
+    if !t.done() { return }
+    t.forget()
+    p.task = .None
+    let made = "$dir/preview/${redlight.spotlight.file_name(p.path)}.png"
+    p.show(redlight.media.picture(made, MAX_PIXELS))
+    let _ = redlight.disk.remove(made)
+}
+
+fn Preview.show(mut p: Preview, move found: Option<redlight.media.Picture>) {
+    let .Some(pic) = found else { return }
+    p.w = pic.w.to_f32()
+    p.h = pic.h.to_f32()
+    p.fresh = .Some(pic)
+}
+
+/// Een bestandsgrootte zoals Finder die toont.
+pub fn size(bytes: u64) -> str {
+    let units: [str; 5] = ["bytes", "kB", "MB", "GB", "TB"]
+    let x = bytes.to_f64()
+    let i: u64 = 0
+    while x >= 1000.0 && i < 4 { x = x / 1000.0; i += 1 }
+    let n = std.f64.round(x * 10.0) / 10.0
+    "${redlight.calc.Answer { value: n, point: false }.shown()} ${units[i]}"
+}

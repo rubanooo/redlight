@@ -1,0 +1,109 @@
+/// Getallen voluit: 625 is "zeshonderdvijfentwintig", of "six hundred twenty-five" in het Engels.
+namespace redlight.words
+
+const SMALL: [str; 20] = [
+    "nul", "een", "twee", "drie", "vier", "vijf", "zes", "zeven", "acht", "negen", "tien", "elf", "twaalf"
+    "dertien", "veertien", "vijftien", "zestien", "zeventien", "achttien", "negentien"
+]
+const TENS: [str; 10] = ["", "", "twintig", "dertig", "veertig", "vijftig", "zestig", "zeventig", "tachtig", "negentig"]
+
+const SMALL_EN: [str; 20] = [
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"
+    "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"
+]
+const TENS_EN: [str; 10] = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+
+/// Een getal onder de duizend in het Engels.
+fn english_part(n: u64) -> str {
+    let out: str = ""
+    if n >= 100 { out.push("${SMALL_EN[n / 100]} hundred") }
+    let rest = n % 100
+    if rest == 0 { return out }
+    if out.len() > 0 { out.push(" ") }
+    if rest < 20 { out.push(SMALL_EN[rest]); return out }
+    out.push(TENS_EN[rest / 10])
+    if rest % 10 > 0 { out.push("-${SMALL_EN[rest % 10]}") }
+    out
+}
+
+/// Een geheel getal onder de biljoen in het Engels.
+pub fn english(n: u64) -> str {
+    if n == 0 { return "zero" }
+    let out: str = ""
+    let parts: [(u64, str); 4] = [(n / 1_000_000_000, " billion"), (n / 1_000_000 % 1000, " million"), (n / 1000 % 1000, " thousand"), (n % 1000, "")]
+    for part in parts {
+        if part.0 == 0 { continue }
+        if out.len() > 0 { out.push(" ") }
+        out.push("${english_part(part.0)}${part.1}")
+    }
+    out
+}
+
+fn under_hundred(n: u64) -> str {
+    if n < 20 { return SMALL[n].clone() }
+    let tens = TENS[n / 10].clone()
+    let ones = n % 10
+    if ones == 0 { return tens }
+    // Na een klinker komt een trema: tweeëntwintig, drieëndertig.
+    let joint = if ones == 2 || ones == 3 { "ën" } else { "en" }
+    "${SMALL[ones]}$joint$tens"
+}
+
+fn under_thousand(n: u64) -> str {
+    if n < 100 { return under_hundred(n) }
+    let head = if n / 100 == 1 { "honderd" } else { "${SMALL[n / 100]}honderd" }
+    if n % 100 == 0 { head } else { "$head${under_hundred(n % 100)}" }
+}
+
+/// Een geheel getal onder de biljoen.
+pub fn whole(n: u64) -> str {
+    if n == 0 { return "nul" }
+    let out: str = ""
+    let billions = n / 1_000_000_000
+    let millions = n / 1_000_000 % 1000
+    let thousands = n / 1000 % 1000
+    if billions > 0 { out.push("${under_thousand(billions)} miljard") }
+    if millions > 0 {
+        if out.len() > 0 { out.push(" ") }
+        out.push("${under_thousand(millions)} miljoen")
+    }
+    if thousands > 0 {
+        if out.len() > 0 { out.push(" ") }
+        out.push(if thousands == 1 { "duizend" } else { "${under_thousand(thousands)}duizend" })
+    }
+    if n % 1000 > 0 {
+        if out.len() > 0 { out.push(" ") }
+        out.push(under_thousand(n % 1000))
+    }
+    out
+}
+
+/// Een getal zoals `-12,5` voluit, of `.None` als dat te lang of te groot wordt.
+pub fn spoken(plain: str, l: redlight.lang.Lang) -> Option<str> {
+    let negative = plain.starts_with("-")
+    let n: u64 = 0
+    let digits: u64 = 0
+    let decimals: str = ""
+    let count: u64 = 0
+    let after = false
+    let bytes: [u8] = plain
+    for i in (if negative { 1u64 } else { 0u64 })..bytes.len {
+        let b = bytes[i]
+        if b == '.' || b == ',' { after = true; continue }
+        if b < '0' || b > '9' { return .None }
+        let d = (b - '0').to_u64()
+        if after {
+            count += 1
+            decimals.push(" ${l.say(SMALL[d], SMALL_EN[d])}")
+        } else {
+            digits += 1
+            if digits > 12 { return .None }
+            n = n * 10 + d
+        }
+    }
+    if count > 4 { return .None }
+    let out: str = if negative { l.say("min ", "minus ") } else { "" }
+    out.push(if l is .Dutch { whole(n) } else { english(n) })
+    if count > 0 { out.push("${l.say(" komma", " point")}$decimals") }
+    .Some(out)
+}

@@ -1,0 +1,26 @@
+namespace redlight.words
+
+test "schrijft gehele getallen voluit" {
+    assert whole(0) == "nul"
+    assert whole(625) == "zeshonderdvijfentwintig"
+    assert whole(22) == "tweeëntwintig"
+    assert whole(73) == "drieënzeventig"
+    assert whole(100) == "honderd"
+    assert whole(1000) == "duizend"
+    assert whole(12_345) == "twaalfduizend driehonderdvijfenveertig"
+    assert whole(2_000_001) == "twee miljoen een"
+}
+
+test "kent komma en min, en zwijgt bij lange getallen" {
+    assert (spoken("-12,5", .Dutch) ?? "") == "min twaalf komma vijf"
+    assert (spoken("0.05", .Dutch) ?? "") == "nul komma nul vijf"
+    assert spoken("6,28318530718", .Dutch) is .None
+    assert spoken("1e20", .Dutch) is .None
+    assert spoken("1234567890123", .Dutch) is .None
+}
+
+test "schrijft getallen in het Engels" {
+    assert english(48) == "forty-eight"
+    assert english(1_002_100) == "one million two thousand one hundred"
+    assert (spoken("-12,5", .English) ?? "") == "minus twelve point five"
+}

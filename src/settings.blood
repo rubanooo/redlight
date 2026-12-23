@@ -1,0 +1,49 @@
+/// Wat de gebruiker kan instellen, bewaard als `settings.json`.
+namespace redlight.settings
+
+@derive(Eq, Show, std.Json)
+pub struct Settings {
+    /// Alleen de sneltoetsen die afwijken van de standaard.
+    pub binds: Vec<redlight.keys.Bind> = []
+    /// Onthoudt gekopieerde tekst.
+    pub keep: bool = true
+    /// Zoveel teksten blijven er in de klembordgeschiedenis.
+    pub limit: u64 = 200
+    /// Plakt een tekst uit de geschiedenis meteen in de app waar je was.
+    pub paste: bool = true
+    pub animate: bool = true
+    /// Toont een voorbeeld naast bestanden en klemborditems.
+    pub preview: bool = true
+    /// Punten tussen vensters onderling en tot de rand van het scherm. Altijd even, zie `windows.target`.
+    pub gap: u64 = 0
+    pub layouts: Vec<redlight.layouts.Layout> = []
+}
+
+const LIMITS: [u64; 4] = [50, 200, 500, 1000]
+
+const GAPS: [u64; 7] = [0, 4, 8, 12, 16, 24, 32]
+
+/// De volgende keuze voor het aantal teksten; na de grootste begint het opnieuw.
+pub fn next_limit(now: u64) -> u64 { next(LIMITS, now) }
+
+/// De volgende keuze voor de ruimte rond vensters.
+pub fn next_gap(now: u64) -> u64 { next(GAPS, now) }
+
+fn next(choices: [u64], now: u64) -> u64 {
+    for n in choices { if n > now { return n } }
+    choices[0]
+}
+
+/// Leest de instellingen uit `dir`; een ontbrekend of kapot bestand geeft de standaard.
+pub fn load(dir: str) -> Settings needs { std.sys.Fs } {
+    let .Some(text) = redlight.disk.read(dir, "settings.json") else { return Settings {} }
+    parse(text)
+}
+
+fn parse(text: str) -> Settings {
+    try { std.json.decode<Settings>(text)? } catch { std.json.Bad { .. } => Settings {} }
+}
+
+pub fn save(s: Settings, dir: str) -> bool needs { std.sys.Fs } {
+    redlight.disk.write(dir, "settings.json", std.json.encode(s))
+}

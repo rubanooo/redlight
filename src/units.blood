@@ -1,0 +1,202 @@
+/// Rekent eenheden en valuta om: "10 mijl in km", "$100".
+namespace redlight.units
+
+@derive(Copy, Eq, Show)
+enum Group { Length, Mass, Volume, Area, Speed, Time, Data, Energy, Heat, Money }
+
+/// `size` is hoeveel basiseenheden er in één zitten; `zero` is alleen voor temperaturen.
+/// `en` is het label in het Engels, als dat anders is.
+struct Unit { names: str, label: str, group: Group, size: f64, zero: f64 = 0.0, en: str = "" }
+
+fn Unit.named(u: Unit, l: redlight.lang.Lang) -> str { if u.en.len() > 0 { l.say(u.label, u.en) } else { u.label.clone() } }
+
+const UNITS: [Unit; 52] = [
+    Unit { names: "mm|millimeter|millimeters", label: "mm", group: .Length, size: 0.001 }
+    Unit { names: "cm|centimeter|centimeters", label: "cm", group: .Length, size: 0.01 }
+    Unit { names: "m|meter|meters|metre|metres", label: "m", group: .Length, size: 1.0 }
+    Unit { names: "km|kilometer|kilometers|kilometre|kilometres", label: "km", group: .Length, size: 1000.0 }
+    Unit { names: "in|inch|inches|\"", label: "inch", group: .Length, size: 0.0254 }
+    Unit { names: "ft|feet|foot|voet", label: "voet", group: .Length, size: 0.3048, en: "feet" }
+    Unit { names: "yd|yard|yards", label: "yard", group: .Length, size: 0.9144, en: "yards" }
+    Unit { names: "mi|mijl|mile|miles", label: "mijl", group: .Length, size: 1609.344, en: "miles" }
+    Unit { names: "zeemijl|nm|nautical miles|nautical mile", label: "zeemijl", group: .Length, size: 1852.0, en: "nautical miles" }
+    Unit { names: "mg|milligram", label: "mg", group: .Mass, size: 0.001 }
+    Unit { names: "g|gr|gram|grams", label: "g", group: .Mass, size: 1.0 }
+    Unit { names: "kg|kilo|kilogram|kilos|kilograms", label: "kg", group: .Mass, size: 1000.0 }
+    Unit { names: "ton", label: "ton", group: .Mass, size: 1_000_000.0 }
+    Unit { names: "oz|ounce|ounces", label: "oz", group: .Mass, size: 28.349523125 }
+    Unit { names: "lb|lbs|pound|pounds", label: "lb", group: .Mass, size: 453.59237 }
+    Unit { names: "ml|milliliter", label: "ml", group: .Volume, size: 0.001 }
+    Unit { names: "cl|centiliter", label: "cl", group: .Volume, size: 0.01 }
+    Unit { names: "dl|deciliter", label: "dl", group: .Volume, size: 0.1 }
+    Unit { names: "l|liter|liters|litre|litres", label: "l", group: .Volume, size: 1.0 }
+    Unit { names: "m3|m³|kuub", label: "m³", group: .Volume, size: 1000.0 }
+    Unit { names: "gal|gallon|gallons", label: "gallon", group: .Volume, size: 3.785411784 }
+    Unit { names: "cup|cups", label: "cup", group: .Volume, size: 0.2365882365 }
+    Unit { names: "el|eetlepel|tbsp|tablespoon|tablespoons", label: "eetlepel", group: .Volume, size: 0.015, en: "tbsp" }
+    Unit { names: "tl|theelepel|tsp|teaspoon|teaspoons", label: "theelepel", group: .Volume, size: 0.005, en: "tsp" }
+    Unit { names: "mm2|mm²", label: "mm²", group: .Area, size: 0.000001 }
+    Unit { names: "cm2|cm²", label: "cm²", group: .Area, size: 0.0001 }
+    Unit { names: "m2|m²", label: "m²", group: .Area, size: 1.0 }
+    Unit { names: "km2|km²", label: "km²", group: .Area, size: 1_000_000.0 }
+    Unit { names: "ha|hectare", label: "ha", group: .Area, size: 10_000.0 }
+    Unit { names: "ft2|sqft", label: "ft²", group: .Area, size: 0.09290304 }
+    Unit { names: "km/u|km/h|kmh|kmu", label: "km/u", group: .Speed, size: 0.2777777777777778, en: "km/h" }
+    Unit { names: "m/s|ms-1", label: "m/s", group: .Speed, size: 1.0 }
+    Unit { names: "mph", label: "mph", group: .Speed, size: 0.44704 }
+    Unit { names: "knoop|knopen|kn|knot|knots", label: "knopen", group: .Speed, size: 0.5144444444444445, en: "knots" }
+    Unit { names: "s|sec|seconde|seconden|second|seconds", label: "seconden", group: .Time, size: 1.0, en: "seconds" }
+    Unit { names: "min|minuut|minuten|minute|minutes", label: "minuten", group: .Time, size: 60.0, en: "minutes" }
+    Unit { names: "uur|uren|u|h|hour|hours|hr|hrs", label: "uur", group: .Time, size: 3600.0, en: "hours" }
+    Unit { names: "dag|dagen|day|days", label: "dagen", group: .Time, size: 86_400.0, en: "days" }
+    Unit { names: "week|weken|weeks", label: "weken", group: .Time, size: 604_800.0, en: "weeks" }
+    Unit { names: "kb", label: "kB", group: .Data, size: 1000.0 }
+    Unit { names: "mb", label: "MB", group: .Data, size: 1_000_000.0 }
+    Unit { names: "gb", label: "GB", group: .Data, size: 1_000_000_000.0 }
+    Unit { names: "tb", label: "TB", group: .Data, size: 1_000_000_000_000.0 }
+    Unit { names: "mib", label: "MiB", group: .Data, size: 1_048_576.0 }
+    Unit { names: "gib", label: "GiB", group: .Data, size: 1_073_741_824.0 }
+    Unit { names: "kj", label: "kJ", group: .Energy, size: 1.0 }
+    Unit { names: "kcal", label: "kcal", group: .Energy, size: 4.184 }
+    Unit { names: "kwh", label: "kWh", group: .Energy, size: 3600.0 }
+    Unit { names: "wh", label: "Wh", group: .Energy, size: 3.6 }
+    Unit { names: "c|°c|celsius", label: "°C", group: .Heat, size: 1.0, zero: 273.15 }
+    Unit { names: "f|°f|fahrenheit", label: "°F", group: .Heat, size: 0.5555555555555556, zero: 255.3722222222222 }
+    Unit { names: "k|kelvin", label: "K", group: .Heat, size: 1.0 }
+]
+
+/// Andere namen voor een valuta; de codes zelf komen uit de koersenlijst.
+const MONEY: [(str, str); 14] = [
+    ("€", "EUR"), ("euro", "EUR"), ("euros", "EUR"), ("$", "USD"), ("dollar", "USD"), ("dollars", "USD")
+    ("£", "GBP"), ("pond", "GBP"), ("¥", "JPY"), ("yen", "JPY"), ("frank", "CHF"), ("franc", "CHF"), ("francs", "CHF"), ("kronen", "SEK")
+]
+
+const CODES: [str; 30] = [
+    "EUR", "USD", "GBP", "JPY", "CHF", "SEK", "NOK", "DKK", "PLN", "CZK", "HUF", "RON", "TRY", "ISK", "AUD", "NZD", "CAD", "CNY"
+    "HKD", "SGD", "KRW", "INR", "IDR", "MYR", "PHP", "THB", "ZAR", "BRL", "MXN", "ILS"
+]
+
+/// Een wisselkoers: zoveel `code` krijg je voor één euro.
+@derive(Eq, Show, std.Json)
+pub struct Rate { pub code: str, pub rate: f64 }
+
+/// De koersen van de Europese Centrale Bank; `day` is de dag waarvoor ze gelden.
+@derive(Eq, Show, std.Json)
+pub struct Rates { pub day: str = "", pub list: Vec<Rate> = [] }
+
+fn Rates.of(r: Rates, code: str) -> Option<f64> {
+    if code == "EUR" { return .Some(1.0) }
+    for x in r.list { if x.code == code && x.rate > 0.0 { return .Some(x.rate) } }
+    .None
+}
+
+/// Leest de koersen uit het XML-bestand van de ECB.
+pub fn parse_rates(xml: str) -> Rates {
+    let out = Rates {}
+    if between(xml, "time='", "'") is .Some(day) { out.day = day }
+    for part in std.text.split(xml, "<Cube currency='") {
+        if part.len() < 3 { continue }
+        let .Some(number) = between(part, "rate='", "'") else { continue }
+        let .Some(rate) = redlight.calc.value(number) else { continue }
+        out.list.push(Rate { code: part[0..3].clone(), rate: rate.value })
+    }
+    out
+}
+
+fn between(text: str, from: str, to: str) -> Option<str> {
+    let .Some(a) = std.text.find_sub_in(text, 0, text.len(), from) else { return .None }
+    let start = a + from.len()
+    let .Some(b) = std.text.find_sub_in(text, start, text.len(), to) else { return .None }
+    .Some(text[start..b].clone())
+}
+
+/// Wat een naam betekent: een vaste eenheid of een valuta.
+enum Known { Unit { ix: u64 }, Money { code: str } }
+
+fn known(name: str) -> Option<Known> {
+    for ix in 0..UNITS.len {
+        for n in std.text.split(UNITS[ix].names, "|") { if n == name { return .Some(.Unit { ix }) } }
+    }
+    for pair in MONEY { if pair.0 == name { return .Some(.Money { code: pair.1.clone() }) } }
+    let upper = std.text.upper(name)
+    for code in CODES { if code == upper { return .Some(.Money { code: code.clone() }) } }
+    .None
+}
+
+/// Een getal met een eenheid: "10,5 km", "€100".
+struct Amount { value: redlight.calc.Answer, unit: Known }
+
+fn amount(text: str) -> Option<Amount> {
+    for sign in ["€", "$", "£", "¥"] {
+        if text.starts_with(sign) {
+            let .Some(value) = redlight.calc.value(text[sign.len()..text.len()]) else { return .None }
+            let .Some(unit) = known(sign) else { return .None }
+            return .Some(Amount { value, unit })
+        }
+    }
+    // De eenheid is het langste stuk achteraan waarvoor de rest een getal is.
+    let bytes: [u8] = text
+    for at in 1..text.len() {
+        // Knip niet midden in een teken van meer bytes.
+        if bytes[at] & 0xc0 == 0x80 { continue }
+        let .Some(unit) = known(std.text.trim(text[at..text.len()])) else { continue }
+        let .Some(value) = redlight.calc.value(text[0..at]) else { continue }
+        return .Some(Amount { value, unit })
+    }
+    .None
+}
+
+/// Een omrekening om te tonen. Zonder `to` ontbreken de koersen nog.
+pub struct Converted { pub from: str, pub to: Option<redlight.calc.Answer>, pub label: str, pub money: bool }
+
+/// Rekent `text` om, of `.None` als er geen omrekening in staat.
+pub fn convert(text: str, rates: Rates, l: redlight.lang.Lang) -> Option<Converted> {
+    let input = std.text.lower(std.text.trim(text))
+    let (left, right) = split_target(input)
+    let .Some(from) = amount(std.text.trim(left)) else { return .None }
+    let name = std.text.trim(right)
+    let shown = from.value.shown()
+    match from.unit {
+        .Unit { ix } => {
+            if name.len() == 0 { return .None }
+            let .Some(.Unit { ix: to }) = known(name) else { return .None }
+            let (a, b) = (UNITS[ix], UNITS[to])
+            if a.group != b.group { return .None }
+            let base = from.value.value * a.size + a.zero
+            .Some(Converted {
+                from: "$shown ${a.named(l)}", label: b.named(l), money: false
+                to: .Some(redlight.calc.Answer { value: tidy((base - b.zero) / b.size), ..from.value })
+            })
+        }
+        .Money { code } => {
+            // Zonder doel gaat het naar euro's, en euro's gaan naar dollars.
+            let to = if name.len() == 0 { if code == "EUR" { "USD" } else { "EUR" } }
+                else if known(name) is .Some(.Money { code: c }) { c.clone() } else { return .None }
+            let value: Option<redlight.calc.Answer> = match (rates.of(code), rates.of(to)) {
+                (.Some(a), .Some(b)) => .Some(redlight.calc.Answer { value: std.f64.round(from.value.value / a * b * 100.0) / 100.0, ..from.value })
+                _ => .None
+            }
+            .Some(Converted { from: "$shown $code", to: value, label: to, money: true })
+        }
+    }
+}
+
+/// Rondt af op zes cijfers, of op hele getallen als dat er meer zijn: 72 °F wordt 22,2222 °C.
+fn tidy(x: f64) -> f64 {
+    let size = std.f64.abs(x)
+    if size == 0.0 { return x }
+    let scale: f64 = 1.0
+    while size * scale < 1.0e5 && scale < 1.0e18 { scale = scale * 10.0 }
+    std.f64.round(x * scale) / scale
+}
+
+fn split_target(text: str) -> (str, str) {
+    for word in [" in ", " naar ", " to ", " als ", " into ", " as ", " -> ", " → ", " = "] {
+        // Neem de laatste: "10 in in cm" is tien inch.
+        let at: Option<u64> = .None
+        let from: u64 = 0
+        while std.text.find_sub_in(text, from, text.len(), word) is .Some(i) { at = .Some(i); from = i + 1 }
+        if at is .Some(i) { return (text[0..i].clone(), text[i + word.len()..text.len()].clone()) }
+    }
+    (text.clone(), "")
+}

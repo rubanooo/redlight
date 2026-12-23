@@ -1,0 +1,99 @@
+/// Eigen vensterindelingen: onthoudt waar alle vensters staan en zet ze zo weer terug.
+namespace redlight.layouts
+
+@derive(Eq, Show, std.Json)
+pub struct Placed { pub app: str, pub title: str, pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+
+@derive(Eq, Show, std.Json)
+pub struct Layout { pub id: str, pub name: str, pub windows: Vec<Placed> }
+
+/// macOS geeft Redlight 32 sneltoetsen; de vaste opdrachten gebruiken er 22.
+pub const MAX: u64 = 10
+
+/// Voor elk venster in `now` welk bewaard venster erbij hoort: eerst op titel, dan op volgorde.
+pub fn pair(saved: Vec<Placed>, now: Vec<str>) -> Vec<Option<u64>> {
+    let used: Vec<bool> = [false for _ in 0..saved.len()]
+    let out: Vec<Option<u64>> = [.None for _ in 0..now.len()]
+    for i in 0..now.len() {
+        for s in 0..saved.len() {
+            if !used[s] && saved[s].title == now[i] { used[s] = true; out[i] = .Some(s); break }
+        }
+    }
+    for i in 0..now.len() {
+        if out[i] is .Some(_) { continue }
+        for s in 0..saved.len() { if !used[s] { used[s] = true; out[i] = .Some(s); break } }
+    }
+    out
+}
+
+/// Roept `each` aan voor elke gewone app met zijn bundel-id en zijn vensters.
+fn apps() -> Vec<(str, redlight.mac.Ref)> needs { redlight.mac.Cf, redlight.mac.Objc, redlight.mac.Ax } {
+    let out: Vec<(str, redlight.mac.Ref)> = []
+    let ws = redlight.mac.Objc.shared_workspace(redlight.mac.Objc.workspace_class())
+    let list = redlight.mac.Objc.running_apps(ws)
+    for i in 0..redlight.mac.Cf.array_count(list) {
+        let app = redlight.mac.Cf.array_at(list, i)
+        if redlight.mac.Objc.policy(app) != 0 { continue }
+        let .Some(id) = redlight.mac.string_text(redlight.mac.Objc.bundle_id(app)) else { continue }
+        let el = redlight.mac.Ax.app_create(redlight.mac.Objc.pid(app))
+        // Een vastgelopen app mag de rest niet ophouden.
+        let _ = redlight.mac.Ax.set_timeout(el, 0.4)
+        out.push((id, el))
+    }
+    out
+}
+
+fn text_attr(window: redlight.mac.Ref, name: str) -> str needs { redlight.mac.Cf, redlight.mac.Ax } {
+    let .Some(value) = redlight.mac.ax_attr(window, name) else { return "" }
+    defer redlight.mac.Cf.release(value)
+    redlight.mac.string_text(.Some(value)) ?? ""
+}
+
+/// Waar alle gewone vensters nu staan.
+pub fn capture() -> Vec<Placed> needs { redlight.mac.Cf, redlight.mac.Objc, redlight.mac.Ax } {
+    let pool = redlight.mac.Objc.pool_push()
+    defer redlight.mac.Objc.pool_pop(pool)
+    let out: Vec<Placed> = []
+    for (id, el) in apps() {
+        if redlight.mac.ax_attr(el, "AXWindows") is .Some(list) {
+            for i in 0..redlight.mac.Cf.array_count(list) {
+                let w = redlight.mac.Cf.array_at(list, i)
+                if text_attr(w, "AXSubrole") != "AXStandardWindow" { continue }
+                let .Some(r) = redlight.mac.ax_frame(w) else { continue }
+                out.push(Placed { app: id.clone(), title: text_attr(w, "AXTitle"), x: r.x, y: r.y, w: r.w, h: r.h })
+            }
+            redlight.mac.Cf.release(list)
+        }
+        redlight.mac.Cf.release(el)
+    }
+    out
+}
+
+/// Zet de vensters terug. Geeft het aantal verplaatste vensters.
+pub fn apply(layout: Layout) -> u64 needs { redlight.mac.Cf, redlight.mac.Objc, redlight.mac.Ax } {
+    let pool = redlight.mac.Objc.pool_push()
+    defer redlight.mac.Objc.pool_pop(pool)
+    let moved: u64 = 0
+    for (id, el) in apps() {
+        let mine: Vec<Placed> = []
+        for p in layout.windows { if p.app == id { mine.push(p.clone()) } }
+        if mine.len() > 0 && redlight.mac.ax_attr(el, "AXWindows") is .Some(list) {
+            let titles: Vec<str> = []
+            let at: Vec<i64> = []
+            for i in 0..redlight.mac.Cf.array_count(list) {
+                let w = redlight.mac.Cf.array_at(list, i)
+                if text_attr(w, "AXSubrole") == "AXStandardWindow" { titles.push(text_attr(w, "AXTitle")); at.push(i) }
+            }
+            let found = pair(mine, titles)
+            for i in 0..found.len() {
+                let .Some(s) = found[i] else { continue }
+                let p = mine[s]
+                let to = redlight.mac.Rect { x: p.x, y: p.y, w: p.w, h: p.h }
+                if redlight.mac.ax_set_frame(redlight.mac.Cf.array_at(list, at[i]), to) { moved += 1 }
+            }
+            redlight.mac.Cf.release(list)
+        }
+        redlight.mac.Cf.release(el)
+    }
+    moved
+}

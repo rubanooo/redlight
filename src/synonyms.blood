@@ -1,0 +1,94 @@
+/// Andere namen voor de apps van macOS: "notities", "wachtwoorden" of "taakbeheer". De
+/// Nederlandse en Engelse naam staan er allebei in, zodat zoeken in beide talen werkt.
+namespace redlight.synonyms
+
+/// De bestandsnaam van de app, en de woorden waarop hij ook te vinden is.
+const NAMES: [(str, str); 63] = [
+    ("Activity Monitor.app", "activiteitenweergave|taakbeheer|task manager|processen|processes|geheugen|memory|cpu")
+    ("AirPort Utility.app", "airport-configuratie|wifi basisstation|router")
+    ("App Store.app", "winkel|store|apps kopen|updates|downloads")
+    ("Apps.app", "launchpad|programma's|applications|alle apps")
+    ("Audio MIDI Setup.app", "audio-midi-configuratie|geluid|sound|microfoon")
+    ("Automator.app", "automatiseren|automation|workflow")
+    ("Bluetooth File Exchange.app", "bluetooth-bestandsuitwisseling|bestanden delen")
+    ("Books.app", "boeken|ibooks|e-books|ebooks|lezen|reading|luisterboeken|audiobooks")
+    ("Calculator.app", "rekenmachine|calculator|rekenen|calc")
+    ("Calendar.app", "agenda|kalender|calendar|ical|afspraken|appointments|events|schedule")
+    ("Chess.app", "schaken|schaak|chess|spel|game")
+    ("Clock.app", "klok|clock|wekker|alarm|timer|stopwatch|wereldklok|world clock")
+    ("ColorSync Utility.app", "colorsync-hulpprogramma|kleurprofielen|color profiles|icc")
+    ("Console.app", "console|logboek|logs|foutmeldingen")
+    ("Contacts.app", "contacten|contacts|adresboek|address book|telefoonboek|personen|people")
+    ("Dictionary.app", "woordenboek|dictionary|thesaurus|vertalen|translate|definitie")
+    ("Digital Color Meter.app", "digitale kleurenmeter|pipet|kleurkiezer|color picker|colour picker|eyedropper")
+    ("Disk Utility.app", "schijfhulpprogramma|harde schijf|hard drive|format|formatteren|partitie|partition|usb")
+    ("FaceTime.app", "facetime|videobellen|video call|beeldbellen")
+    ("FindMy.app", "zoek mijn|find my|iphone zoeken|find iphone|airtag|locatie|location")
+    ("Finder.app", "finder|verkenner|bestanden|files|explorer|mappen|folders")
+    ("Font Book.app", "lettertypecatalogus|lettertypes|lettertypen|fonts|typefaces")
+    ("Freeform.app", "vrije vorm|freeform|whiteboard|tekenen|brainstorm|prikbord")
+    ("Games.app", "spellen|spelletjes|games|game center")
+    ("Grapher.app", "grapher|grafiek|graph|plot|wiskunde|math")
+    ("Home.app", "woning|home|homekit|slim huis|smart home|lampen|lights")
+    ("Image Capture.app", "fotolader|scanner|scannen|scan|camera importeren")
+    ("Image Playground.app", "image playground|afbeeldingen maken|ai-afbeeldingen|ai images")
+    ("Journal.app", "dagboek|journal|diary")
+    ("Magnifier.app", "vergrootglas|loep|magnifier|zoom")
+    ("Mail.app", "mail|e-mail|email|post|inbox|berichten versturen")
+    ("Maps.app", "kaarten|maps|kaart|route|routebeschrijving|navigatie|navigation|directions")
+    ("Messages.app", "berichten|messages|imessage|sms|chat|appen|texts")
+    ("Migration Assistant.app", "migratie-assistent|overzetten|nieuwe mac|transfer|new mac")
+    ("Mission Control.app", "mission control|exposé|expose|bureaubladen|spaces|desktops")
+    ("Music.app", "muziek|music|itunes|liedjes|songs|apple music")
+    ("News.app", "nieuws|news|krant|newspaper")
+    ("Notes.app", "notities|notes|aantekeningen|memo|kladblok|notepad")
+    ("Passwords.app", "wachtwoorden|passwords|sleutelhanger|keychain|passkeys|logins|inloggegevens")
+    ("Phone.app", "telefoon|phone|bellen|call")
+    ("Photo Booth.app", "photo booth|webcam|selfie|camera")
+    ("Photos.app", "foto's|fotos|photos|iphoto|plaatjes|pictures|afbeeldingen|album")
+    ("Podcasts.app", "podcasts|podcast")
+    ("Preview.app", "voorvertoning|preview|pdf|pdf lezer|pdf reader|afbeelding bekijken")
+    ("Print Center.app", "afdrukbeheer|printer|afdrukken|printen|print queue|afdrukwachtrij")
+    ("QuickTime Player.app", "quicktime|video|film|movie|schermopname|screen recording")
+    ("Reminders.app", "herinneringen|reminders|taken|tasks|to do|todo|to-do|boodschappen")
+    ("Safari.app", "safari|browser|internet|web|surfen")
+    ("Screen Sharing.app", "schermdeling|scherm delen|screen sharing|vnc|remote desktop|extern bureaublad")
+    ("Screenshot.app", "schermafbeelding|schermopname|screenshot|screen recording|knipprogramma|snipping tool")
+    ("Script Editor.app", "scripteditor|applescript")
+    ("Shortcuts.app", "opdrachten|shortcuts|automatisering|automation|workflow")
+    ("Siri.app", "siri|assistent|assistant")
+    ("Stickies.app", "memo's|plakbriefjes|geeltjes|stickies|post-it|sticky notes")
+    ("Stocks.app", "aandelen|beurs|stocks|koersen|stock market")
+    ("System Information.app", "systeeminformatie|systeemprofiel|system profiler|over deze mac|about this mac|hardware|serienummer|serial number")
+    ("System Settings.app", "systeeminstellingen|instellingen|systeemvoorkeuren|voorkeuren|system preferences|preferences|configuratiescherm|control panel|configuratie|wifi|bluetooth")
+    ("TV.app", "tv|televisie|television|films|movies|series|shows|apple tv")
+    ("Terminal.app", "terminal|console|opdrachtprompt|command line|command prompt|shell|cmd|bash|zsh")
+    ("TextEdit.app", "teksteditor|text editor|kladblok|notepad|wordpad|tekstverwerker")
+    ("Time Machine.app", "time machine|reservekopie|back-up|backup|herstellen|restore")
+    ("VoiceMemos.app", "dictafoon|voice memos|spraakmemo|opname|geluidsopname|recorder|audio opnemen")
+    ("Weather.app", "weer|weerbericht|weather|forecast|regen|rain|temperatuur|temperature")
+]
+
+/// De andere namen van de app op `path`, gescheiden door `|`. Leeg voor apps die niet van macOS zijn.
+pub fn of(path: str) -> str {
+    let ours = path.starts_with("/System/") || path == "/Applications/Safari.app"
+    if !ours { return "" }
+    let file = redlight.spotlight.file_name(path)
+    for pair in NAMES { if pair.0 == file { return pair.1.clone() } }
+    ""
+}
+
+/// Het beste synoniem uit `names` waarvan een woord met `text` begint, of `.None`. Losse letters
+/// verspreid over een synoniem tellen niet, want dat zie je niet terug in de naam van de app.
+pub fn find(names: str, text: str) -> Option<str> {
+    let needle = std.text.lower(std.text.trim(text))
+    if needle.len() < 2 { return .None }
+    let best: Option<str> = .None
+    for name in std.text.split(names, "|") {
+        if !(name.starts_with(needle) || name.contains(" $needle")) { continue }
+        // Het kortste synoniem past het best bij wat er getypt is.
+        if best is .Some(b) && b.len() <= name.len() { continue }
+        best = .Some(name.clone())
+    }
+    best
+}

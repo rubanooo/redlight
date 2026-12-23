@@ -1,0 +1,21 @@
+namespace redlight.settings
+
+test "bewaart en leest alles terug" {
+    let s = Settings { keep: false, limit: 50, animate: false, gap: 8 }
+    let _ = redlight.keys.assign(mut s.binds, redlight.keys.all([]), 3, redlight.keys.COMMANDS[1].preset())
+    s.layouts.push(redlight.layouts.Layout { id: "a", name: "Werk", windows: [redlight.layouts.Placed { app: "x", title: "é", x: 1.5, y: -3.0, w: 10.0, h: 20.0 }] })
+    assert parse(std.json.encode(s)) == s
+}
+
+test "vult ontbrekende instellingen aan en overleeft een kapot bestand" {
+    assert parse("{\"keep\":false}") == Settings { keep: false }
+    assert parse("{}") == Settings {}
+    assert parse("{kapot") == Settings {}
+}
+
+test "loopt het aantal teksten rond" {
+    assert next_limit(200) == 500
+    assert next_limit(1000) == 50
+    assert next_gap(0) == 4
+    assert next_gap(32) == 0
+}

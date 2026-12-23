@@ -1,0 +1,176 @@
+/// Alles waar een sneltoets op kan, met de standaardtoetsen en wat de gebruiker zelf koos.
+namespace redlight.keys
+
+/// Een toets met zijn hulptoetsen. `code` is de toetscode van macOS, `name` hoe we hem tonen.
+@derive(Eq, Show, std.Json)
+pub struct Chord {
+    pub code: u32
+    pub name: str
+    pub ctrl: bool
+    pub opt: bool
+    pub shift: bool
+    pub cmd: bool
+}
+
+pub fn Chord.mods(c: Chord) -> ui.Mods { ui.Mods { ctrl: c.ctrl, opt: c.opt, shift: c.shift, cmd: c.cmd } }
+
+/// Of beide dezelfde toetsen zijn; de naam telt niet mee.
+pub fn Chord.same(a: Chord, b: Chord) -> bool { a.code == b.code && a.mods() == b.mods() }
+
+/// De losse toetsen in de volgorde die macOS gebruikt.
+pub fn Chord.caps(c: Chord) -> Vec<str> {
+    let out = held(c.mods())
+    out.push(c.name.clone())
+    out
+}
+
+pub fn Chord.shown(c: Chord) -> str {
+    let out: str = ""
+    for cap in c.caps() { out.push(cap) }
+    out
+}
+
+/// De naam van een toets in de taal van nu; op schijf staat altijd de Nederlandse.
+pub fn cap_name(cap: str, l: redlight.lang.Lang) -> str { if cap == "Spatie" { l.say("Spatie", "Space") } else { cap.clone() } }
+
+/// De tekens van de ingedrukte hulptoetsen.
+pub fn held(m: ui.Mods) -> Vec<str> {
+    let out: Vec<str> = []
+    if m.ctrl { out.push("⌃") }
+    if m.opt { out.push("⌥") }
+    if m.shift { out.push("⇧") }
+    if m.cmd { out.push("⌘") }
+    out
+}
+
+@derive(Copy, Eq, Show)
+pub enum Does { Open, Clipboard, Shots, Capture { text: bool }, Window { action: redlight.windows.Action }, Layout { ix: u64 } }
+
+/// Iets waar een sneltoets op kan. Onder `id` staat de keuze van de gebruiker op schijf.
+/// `title` is de Nederlandse naam, `en` de Engelse; een eigen indeling heeft er maar één.
+pub struct Command { pub id: str, pub title: str, pub en: str, pub symbol: str, pub does: Does, code: u32, name: str }
+
+/// De standaardtoets: ⌃⌥ met één andere toets. Een eigen indeling heeft er geen.
+pub fn Command.preset(c: Command) -> Option<Chord> {
+    if c.name.len() == 0 { return .None }
+    .Some(Chord { code: c.code, name: c.name.clone(), ctrl: true, opt: true, shift: false, cmd: false })
+}
+
+/// Alle opdrachten: de vaste en daarna de eigen vensterindelingen.
+pub fn all(layouts: Vec<redlight.layouts.Layout>) -> Vec<Command> {
+    let out: Vec<Command> = []
+    for c in COMMANDS { out.push(c.clone()) }
+    for ix in 0..layouts.len() {
+        out.push(Command { id: layouts[ix].id.clone(), title: layouts[ix].name.clone(), en: layouts[ix].name.clone(), symbol: "rectangle.3.group", does: .Layout { ix }, code: 0, name: "" })
+    }
+    out
+}
+
+pub const COMMANDS: [Command; 22] = [
+    Command { id: "open", title: "Redlight openen", en: "Open Redlight", symbol: "magnifyingglass", does: .Open, code: 49, name: "Spatie" }
+    Command { id: "clipboard", title: "Klembordgeschiedenis", en: "Clipboard History", symbol: "doc.on.clipboard", does: .Clipboard, code: 9, name: "V" }
+    Command { id: "shots", title: "Schermafbeeldingen", en: "Screenshots", symbol: "photo.on.rectangle", does: .Shots, code: 1, name: "S" }
+    Command { id: "capture", title: "Schermafbeelding maken", en: "Take Screenshot", symbol: "camera.viewfinder", does: .Capture { text: false }, code: 21, name: "4" }
+    Command { id: "capture-text", title: "Tekst van scherm kopiëren", en: "Copy Text from Screen", symbol: "text.viewfinder", does: .Capture { text: true }, code: 15, name: "R" }
+    Command { id: "left-half", title: "Linkerhelft", en: "Left Half", symbol: "rectangle.lefthalf.filled", does: .Window { action: .LeftHalf }, code: 123, name: "←" }
+    Command { id: "right-half", title: "Rechterhelft", en: "Right Half", symbol: "rectangle.righthalf.filled", does: .Window { action: .RightHalf }, code: 124, name: "→" }
+    Command { id: "top-half", title: "Bovenste helft", en: "Top Half", symbol: "rectangle.tophalf.filled", does: .Window { action: .TopHalf }, code: 126, name: "↑" }
+    Command { id: "bottom-half", title: "Onderste helft", en: "Bottom Half", symbol: "rectangle.bottomhalf.filled", does: .Window { action: .BottomHalf }, code: 125, name: "↓" }
+    Command { id: "maximize", title: "Volledig scherm vullen", en: "Maximize", symbol: "rectangle.fill", does: .Window { action: .Maximize }, code: 36, name: "↩" }
+    Command { id: "center", title: "Venster centreren", en: "Center Window", symbol: "rectangle.center.inset.filled", does: .Window { action: .Center }, code: 8, name: "C" }
+    Command { id: "restore", title: "Vorige plek herstellen", en: "Restore Previous Position", symbol: "arrow.uturn.backward", does: .Window { action: .Restore }, code: 51, name: "⌫" }
+    Command { id: "next-display", title: "Naar volgend scherm", en: "Move to Next Display", symbol: "display.2", does: .Window { action: .NextDisplay }, code: 45, name: "N" }
+    Command { id: "top-left", title: "Linksboven", en: "Top Left", symbol: "rectangle.inset.topleft.filled", does: .Window { action: .TopLeft }, code: 32, name: "U" }
+    Command { id: "top-right", title: "Rechtsboven", en: "Top Right", symbol: "rectangle.inset.topright.filled", does: .Window { action: .TopRight }, code: 34, name: "I" }
+    Command { id: "bottom-left", title: "Linksonder", en: "Bottom Left", symbol: "rectangle.inset.bottomleft.filled", does: .Window { action: .BottomLeft }, code: 38, name: "J" }
+    Command { id: "bottom-right", title: "Rechtsonder", en: "Bottom Right", symbol: "rectangle.inset.bottomright.filled", does: .Window { action: .BottomRight }, code: 40, name: "K" }
+    Command { id: "left-third", title: "Linker derde", en: "Left Third", symbol: "rectangle.leftthird.inset.filled", does: .Window { action: .LeftThird }, code: 2, name: "D" }
+    Command { id: "center-third", title: "Middelste derde", en: "Center Third", symbol: "rectangle.split.3x1", does: .Window { action: .CenterThird }, code: 3, name: "F" }
+    Command { id: "right-third", title: "Rechter derde", en: "Right Third", symbol: "rectangle.rightthird.inset.filled", does: .Window { action: .RightThird }, code: 5, name: "G" }
+    Command { id: "left-two-thirds", title: "Linker twee derde", en: "Left Two Thirds", symbol: "rectangle.leadinghalf.inset.filled", does: .Window { action: .LeftTwoThirds }, code: 14, name: "E" }
+    Command { id: "right-two-thirds", title: "Rechter twee derde", en: "Right Two Thirds", symbol: "rectangle.trailinghalf.inset.filled", does: .Window { action: .RightTwoThirds }, code: 17, name: "T" }
+]
+
+/// Het id waaronder opdracht `ix` bij macOS wordt aangemeld.
+pub fn hotkey(ix: u64) -> u32 { ix.to_u32() + 1 }
+
+/// Wat de gebruiker voor één opdracht koos; zonder `chord` staat de sneltoets uit.
+@derive(Eq, Show, std.Json)
+pub struct Bind { pub id: str, pub chord: Option<Chord> }
+
+/// De sneltoets van `c`: de eigen keuze, anders de standaard.
+pub fn chord(binds: Vec<Bind>, c: Command) -> Option<Chord> {
+    for b in binds { if b.id == c.id { return b.chord.clone() } }
+    c.preset()
+}
+
+fn put(mut binds: Vec<Bind>, id: str, chord: Option<Chord>) {
+    let kept: Vec<Bind> = []
+    for b in binds { if b.id != id { kept.push(b.clone()) } }
+    kept.push(Bind { id: id.clone(), chord: chord.clone() })
+    binds = move kept
+}
+
+/// Geeft opdracht `ix` een nieuwe sneltoets, of geen. Een andere opdracht met dezelfde toetsen
+/// raakt die kwijt; het antwoord is welke dat was.
+pub fn assign(mut binds: Vec<Bind>, list: Vec<Command>, ix: u64, wanted: Option<Chord>) -> Option<u64> {
+    let lost: Option<u64> = .None
+    if wanted is .Some(w) {
+        for other in 0..list.len() {
+            if other == ix { continue }
+            if chord(binds, list[other]) is .Some(c) && c.same(w) {
+                put(mut binds, list[other].id, .None)
+                lost = .Some(other)
+            }
+        }
+    }
+    put(mut binds, list[ix].id, wanted)
+    lost
+}
+
+/// Een sneltoets die overal werkt heeft ⌃, ⌥ of ⌘ nodig, anders kun je die toets niet meer typen.
+/// Functietoetsen mogen los.
+pub fn allowed(key: ui.KeyIn, m: ui.Mods) -> bool { m.ctrl || m.opt || m.cmd || key is .F { .. } }
+
+const F_CODES: [u32; 12] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111]
+
+/// Vertaalt een ingedrukte toets naar een sneltoets, volgens de toetsenbordindeling van nu.
+pub fn pressed(key: ui.KeyIn, m: ui.Mods) -> Option<Chord> needs { redlight.mac.Cf, redlight.mac.Objc, redlight.mac.Keys } {
+    let (code, name): (u32, str) = match key {
+        .Space => (49, "Spatie")
+        .Enter => (36, "↩")
+        .Tab => (48, "⇥")
+        .Backspace => (51, "⌫")
+        .Delete => (117, "⌦")
+        .Escape => (53, "esc")
+        .Left => (123, "←")
+        .Right => (124, "→")
+        .Down => (125, "↓")
+        .Up => (126, "↑")
+        .Home => (115, "↖")
+        .End => (119, "↘")
+        .PageUp => (116, "⇞")
+        .PageDown => (121, "⇟")
+        .F { n } => {
+            if n < 1 || n > 12 { return .None }
+            (F_CODES[n.to_u64() - 1], "F$n")
+        }
+        .Char { ch } => {
+            let .Some(found) = redlight.mac.key_for(ch) else { return .None }
+            (found.code, std.text.upper(found.text))
+        }
+        .Hotkey { .. } => return .None
+    }
+    .Some(Chord { code, name, ctrl: m.ctrl, opt: m.opt, shift: m.shift, cmd: m.cmd })
+}
+
+/// Meldt alle sneltoetsen opnieuw aan, of geen als `on` onwaar is. Geeft terug welke macOS weigerde.
+pub fn register(mut w: ui.Window, binds: Vec<Bind>, list: Vec<Command>, on: bool) -> Vec<str> needs { ui.WindowHost } {
+    let refused: Vec<str> = []
+    for ix in 0..32u64 { let _ = w.unregister_hotkey(hotkey(ix)) }
+    if !on { return refused }
+    for ix in 0..list.len() {
+        if chord(binds, list[ix]) is .Some(c) && !w.register_hotkey(hotkey(ix), c.code, c.mods()) { refused.push(c.shown()) }
+    }
+    refused
+}

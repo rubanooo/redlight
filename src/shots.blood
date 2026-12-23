@@ -1,0 +1,65 @@
+/// Schermafbeeldingen: de recente opzoeken, een nieuwe maken en er tekst uit lezen.
+namespace redlight.shots
+
+/// Een schermafbeelding op schijf, met de dag en het moment waarop hij gemaakt is.
+pub struct Shot { pub path: str, pub day: i64, at: f64 }
+
+@derive(Copy, Eq)
+pub enum Step { Capture, CaptureText, Read { captured: bool } }
+
+@derive(Copy, Eq)
+pub struct Job { pub task: redlight.media.Task, pub step: Step }
+
+const MAX: u64 = 200
+/// CoreFoundation telt seconden vanaf 1 januari 2001.
+const SINCE_1970: f64 = 978_307_200.0
+
+/// Vraagt Spotlight op de achtergrond om alle schermafbeeldingen.
+pub fn start() -> redlight.spotlight.Search needs { redlight.mac.Cf, redlight.mac.Md } { redlight.spotlight.ask("kMDItemIsScreenCapture == 1") }
+
+/// De gevonden schermafbeeldingen, nieuwste eerst.
+pub fn collect(search: redlight.spotlight.Search) -> Vec<Shot> needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc, std.sys.Clock } {
+    let out: Vec<Shot> = []
+    for found in redlight.spotlight.dated(search) {
+        let secs = found.1 + SINCE_1970
+        out.push(Shot { path: found.0.clone(), day: redlight.local_day(std.f64.floor(secs).to_i64()), at: secs })
+    }
+    std.slice.sort_by(mut out, |a: Shot, b: Shot| -> std.Ordering { if a.at > b.at { .Less } else if a.at < b.at { .Greater } else { .Equal } })
+    if out.len() > MAX { out.truncate(MAX) }
+    out
+}
+
+/// Start de schermopname van macOS; je kiest zelf een gebied of venster.
+pub fn capture(dir: str, text: bool) -> Job needs { redlight.mac.Cf, redlight.mac.Objc, std.sys.Fs } {
+    if !text { return Job { task: redlight.media.launch("/usr/sbin/screencapture", ["-i", "-c"]), step: .Capture } }
+    let _ = redlight.disk.remove("$dir/capture.png")
+    Job { task: redlight.media.launch("/usr/sbin/screencapture", ["-i", "$dir/capture.png"]), step: .CaptureText }
+}
+
+/// Leest de opname, of niets als je met esc bent gestopt.
+pub fn after_capture(dir: str) -> Option<Job> needs { redlight.mac.Cf, redlight.mac.Objc, std.sys.Fs } {
+    let made = try { std.sys.Fs.exists("$dir/capture.png")? } catch { std.sys.IoError { .. } => false }
+    if !made { return .None }
+    .Some(read_text("$dir/capture.png", dir, true))
+}
+
+/// Leest de tekst in een eigen proces, zodat het paneel intussen blijft reageren.
+pub fn read_text(path: str, dir: str, captured: bool) -> Job needs { redlight.mac.Cf, redlight.mac.Objc, std.sys.Fs } {
+    let _ = redlight.disk.remove("$dir/ocr.txt")
+    Job { task: redlight.media.launch(redlight.mac.executable(), ["--lees", path.clone(), dir.clone()]), step: .Read { captured } }
+}
+
+/// De gelezen tekst; ruimt de tijdelijke bestanden op.
+pub fn take_text(dir: str) -> str needs { std.sys.Fs } {
+    let text = redlight.disk.read(dir, "ocr.txt") ?? ""
+    let _ = redlight.disk.remove("$dir/ocr.txt")
+    let _ = redlight.disk.remove("$dir/capture.png")
+    std.text.trim(text).clone()
+}
+
+/// Wat het eigen proces doet: tekst herkennen met Vision, geheel op deze Mac.
+pub fn recognize(path: str, dir: str) needs { redlight.mac.Cf, redlight.mac.Objc, std.sys.Fs } {
+    let pool = redlight.mac.Objc.pool_push()
+    defer redlight.mac.Objc.pool_pop(pool)
+    let _ = redlight.disk.write(dir, "ocr.txt", redlight.mac.text_in_image(path))
+}

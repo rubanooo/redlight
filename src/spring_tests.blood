@@ -1,0 +1,42 @@
+namespace redlight.spring
+
+/// Laat de veer lopen en geeft het laagste en hoogste punt en het aantal stappen van 8 ms.
+fn run(mut s: Spring, feel: Feel, near: f32) -> (f32, f32, u64) {
+    let (low, high) = (s.at, s.at)
+    for n in 1..200u64 {
+        s.step(0.008, feel, near)
+        if s.at < low { low = s.at }
+        if s.at > high { high = s.at }
+        if s.still() { return (low, high, n) }
+    }
+    (low, high, 200)
+}
+
+test "openen veert na en komt snel tot rust" {
+    let s = Spring { at: 0.0, to: 1.0 }
+    let (_, high, n) = run(mut s, OPEN, 0.004)
+    assert high > 1.08 && high < 1.18
+    assert s.at == 1.0 && n < 75
+}
+
+test "sluiten is kort en schiet niet door" {
+    let s = Spring { at: 1.0, to: 0.0 }
+    let (low, _, n) = run(mut s, CLOSE, 0.02)
+    assert low >= 0.0 && s.at == 0.0 && n < 25
+}
+
+test "de hoogte veert bij groeien en bij krimpen" {
+    let up = Spring { at: 240.0, to: 540.0 }
+    assert run(mut up, SIZE, 0.4).1 > 555.0
+    let down = Spring { at: 540.0, to: 240.0 }
+    assert run(mut down, SIZE, 0.4).0 < 225.0
+    assert up.at == 540.0 && down.at == 240.0
+}
+
+test "een nieuw doel halverwege neemt de snelheid mee" {
+    let s = Spring { at: 0.0, to: 1.0 }
+    for _ in 0..8 { s.step(0.008, OPEN, 0.004) }
+    let (at, speed) = (s.at, s.speed)
+    s.to = 0.0
+    assert s.at == at && s.speed == speed && speed > 0.0
+}

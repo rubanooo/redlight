@@ -1,0 +1,241 @@
+/// Vensterbeheer: zet het actieve venster van de voorste app op een vaste plek.
+namespace redlight.windows
+
+@derive(Copy, Eq, Show)
+pub enum Action {
+    LeftHalf, RightHalf, TopHalf, BottomHalf
+    TopLeft, TopRight, BottomLeft, BottomRight
+    LeftThird, CenterThird, RightThird, LeftTwoThirds, RightTwoThirds
+    Maximize, Center, NextDisplay, Restore
+}
+
+@derive(Copy, Eq, Show)
+pub enum Outcome { Done, NoPermission, NoWindow, Refused }
+
+/// Waar een venster stond voordat Redlight het verplaatste.
+@derive(Eq)
+pub struct Saved { pid: i32, before: redlight.mac.Rect, after: redlight.mac.Rect }
+
+/// Een venster dat onderweg is naar zijn nieuwe plek.
+pub struct Slide { window: redlight.mac.Ref, pid: i32, from: redlight.mac.Rect, to: redlight.mac.Rect, began: u64 }
+
+/// Zo lang doet een venster over de beweging, in nanoseconden.
+const SLIDE_NS: u64 = 220_000_000
+/// Duurt een stap langer, dan tekent de app te traag en springt het venster naar het einde.
+const SLOW_NS: u64 = 60_000_000
+
+/// Waar een venster is op `t` (0 tot 1) van de beweging: snel weg, rustig aankomen.
+fn between(from: redlight.mac.Rect, to: redlight.mac.Rect, t: f64) -> redlight.mac.Rect {
+    let left = 1.0 - t
+    let k = 1.0 - left * left * left
+    // Rond de randen af, zodat een rand die op zijn plek blijft niet trilt.
+    let x = std.f64.round(from.x + (to.x - from.x) * k)
+    let y = std.f64.round(from.y + (to.y - from.y) * k)
+    let right = std.f64.round(from.x + from.w + (to.x + to.w - from.x - from.w) * k)
+    let bottom = std.f64.round(from.y + from.h + (to.y + to.h - from.y - from.h) * k)
+    redlight.mac.Rect { x, y, w: right - x, h: bottom - y }
+}
+
+/// Zet het glijdende venster een stap verder, en rondt af zodra de tijd om is.
+pub fn step(mut slide: Option<Slide>, mut saved: Vec<Saved>) needs { redlight.mac.Cf, redlight.mac.Ax, std.sys.Clock } {
+    let .Some(s) = slide else { return }
+    let start = std.sys.Clock.now()
+    let gone = start - s.began
+    if gone >= SLIDE_NS { finish(mut slide, mut saved); return }
+    let ok = redlight.mac.ax_step_frame(s.window, between(s.from, s.to, gone.to_f64() / SLIDE_NS.to_f64()))
+    if !ok || std.sys.Clock.now() - start > SLOW_NS { finish(mut slide, mut saved) }
+}
+
+/// Zet het venster op zijn eindplek en onthoudt waar het echt terechtkwam.
+fn finish(mut slide: Option<Slide>, mut saved: Vec<Saved>) needs { redlight.mac.Cf, redlight.mac.Ax } {
+    let .Some(s) = slide else { return }
+    slide = .None
+    let _ = redlight.mac.ax_set_frame(s.window, s.to)
+    // Sommige apps houden een minimummaat aan.
+    let after = redlight.mac.ax_frame(s.window) ?? s.to
+    for i in 0..saved.len() { if saved[i].pid == s.pid { saved[i].after = after } }
+    redlight.mac.Cf.release(s.window)
+}
+
+/// Het deel van `s` dat op `x`, `y` begint en `w` bij `h` groot is, alles als fractie.
+fn part(s: redlight.mac.Rect, x: f64, y: f64, w: f64, h: f64) -> redlight.mac.Rect {
+    // Rond de randen af, niet de maten: zo sluiten buren zonder kier op elkaar aan.
+    let left = std.f64.round(s.x + s.w * x)
+    let top = std.f64.round(s.y + s.h * y)
+    redlight.mac.Rect {
+        x: left, y: top
+        w: std.f64.round(s.x + s.w * (x + w)) - left, h: std.f64.round(s.y + s.h * (y + h)) - top
+    }
+}
+
+const THIRD: f64 = 1.0 / 3.0
+
+/// Maakt `r` aan elke kant `by` punten kleiner, of groter als `by` negatief is.
+fn inset(r: redlight.mac.Rect, by: f64) -> redlight.mac.Rect {
+    redlight.mac.Rect { x: r.x + by, y: r.y + by, w: r.w - 2.0 * by, h: r.h - 2.0 * by }
+}
+
+fn within(a: redlight.mac.Rect, b: redlight.mac.Rect) -> bool {
+    a.x >= b.x - 2.0 && a.y >= b.y - 2.0 && a.x + a.w <= b.x + b.w + 2.0 && a.y + a.h <= b.y + b.h + 2.0
+}
+
+/// De nieuwe plek van venster `win` op scherm `s`; `next` is het volgende scherm. Rond en tussen
+/// de vensters blijft `gap` punten vrij: de helft gaat van het scherm af, de helft van elk venster.
+pub fn target(action: Action, win: redlight.mac.Rect, s: redlight.mac.Rect, next: redlight.mac.Rect, gap: f64 = 0.0) -> redlight.mac.Rect {
+    let half = std.f64.floor(gap / 2.0)
+    match action {
+        .Center | .Restore => place(action, win, s, next)
+        .NextDisplay => {
+            let around = inset(win, -half)
+            // Een venster dat niet binnen de ruimte staat, verhuist zoals het is.
+            if within(around, inset(s, half)) { inset(place(action, around, inset(s, half), inset(next, half)), half) } else { place(action, win, s, next) }
+        }
+        _ => inset(place(action, win, inset(s, half), next), half)
+    }
+}
+
+fn place(action: Action, win: redlight.mac.Rect, s: redlight.mac.Rect, next: redlight.mac.Rect) -> redlight.mac.Rect {
+    match action {
+        .LeftHalf => part(s, 0.0, 0.0, 0.5, 1.0)
+        .RightHalf => part(s, 0.5, 0.0, 0.5, 1.0)
+        .TopHalf => part(s, 0.0, 0.0, 1.0, 0.5)
+        .BottomHalf => part(s, 0.0, 0.5, 1.0, 0.5)
+        .TopLeft => part(s, 0.0, 0.0, 0.5, 0.5)
+        .TopRight => part(s, 0.5, 0.0, 0.5, 0.5)
+        .BottomLeft => part(s, 0.0, 0.5, 0.5, 0.5)
+        .BottomRight => part(s, 0.5, 0.5, 0.5, 0.5)
+        .LeftThird => part(s, 0.0, 0.0, THIRD, 1.0)
+        .CenterThird => part(s, THIRD, 0.0, THIRD, 1.0)
+        .RightThird => part(s, 2.0 * THIRD, 0.0, THIRD, 1.0)
+        .LeftTwoThirds => part(s, 0.0, 0.0, 2.0 * THIRD, 1.0)
+        .RightTwoThirds => part(s, THIRD, 0.0, 2.0 * THIRD, 1.0)
+        .Maximize => s
+        .Center => redlight.mac.Rect {
+            x: std.f64.round(s.x + (s.w - win.w) / 2.0), y: std.f64.round(s.y + (s.h - win.h) / 2.0), ..win
+        }
+        // Houd op het andere scherm dezelfde verhouding aan.
+        .NextDisplay => part(next, (win.x - s.x) / s.w, (win.y - s.y) / s.h, win.w / s.w, win.h / s.h)
+        .Restore => win
+    }
+}
+
+fn overlap(a: redlight.mac.Rect, b: redlight.mac.Rect) -> f64 {
+    let left = if a.x > b.x { a.x } else { b.x }
+    let top = if a.y > b.y { a.y } else { b.y }
+    let right = if a.x + a.w < b.x + b.w { a.x + a.w } else { b.x + b.w }
+    let bottom = if a.y + a.h < b.y + b.h { a.y + a.h } else { b.y + b.h }
+    if right <= left || bottom <= top { 0.0 } else { (right - left) * (bottom - top) }
+}
+
+/// Het scherm waar `win` het meest op staat.
+pub fn screen_of(screens: Vec<redlight.mac.Rect>, win: redlight.mac.Rect) -> u64 {
+    let best: u64 = 0
+    let most: f64 = 0.0
+    for i in 0..screens.len() {
+        let area = overlap(screens[i], win)
+        if area > most { most = area; best = i }
+    }
+    best
+}
+
+/// Rekent een rechthoek met de oorsprong linksonder om naar linksboven, zoals vensters die gebruiken.
+pub fn flipped(r: redlight.mac.Rect, main_height: f64) -> redlight.mac.Rect {
+    redlight.mac.Rect { y: main_height - r.y - r.h, ..r }
+}
+
+fn near(a: redlight.mac.Rect, b: redlight.mac.Rect) -> bool {
+    std.f64.abs(a.x - b.x) + std.f64.abs(a.y - b.y) + std.f64.abs(a.w - b.w) + std.f64.abs(a.h - b.h) < 8.0
+}
+
+/// De bruikbare ruimte van elk scherm, zonder menubalk en Dock.
+fn screens() -> Vec<redlight.mac.Rect> needs { redlight.mac.Cf, redlight.mac.Objc } {
+    let list = redlight.mac.Objc.screens(redlight.mac.Objc.screen_class())
+    let out: Vec<redlight.mac.Rect> = []
+    let height: f64 = 0.0
+    for i in 0..redlight.mac.Cf.array_count(list) {
+        let s = redlight.mac.Cf.array_at(list, i)
+        // Het eerste scherm is het hoofdscherm; daar ligt de oorsprong.
+        if i == 0 { height = redlight.mac.Objc.screen_frame(s).h }
+        out.push(flipped(redlight.mac.Objc.screen_visible(s), height))
+    }
+    out
+}
+
+/// Of Redlight andere vensters mag bedienen; met `ask` toont macOS zo nodig zijn eigen vraag.
+pub fn permitted(ask: bool) -> bool needs { redlight.mac.Cf, redlight.mac.Objc, redlight.mac.Ax } {
+    if !ask { return redlight.mac.Ax.trusted(.None) != 0 }
+    let pool = redlight.mac.Objc.pool_push()
+    defer redlight.mac.Objc.pool_pop(pool)
+    let key = redlight.mac.string_create("AXTrustedCheckOptionPrompt")
+    defer redlight.mac.Cf.release(key)
+    let yes = redlight.mac.Objc.number_bool(redlight.mac.Objc.number_class(), true)
+    let options = redlight.mac.Objc.dictionary(redlight.mac.Objc.dictionary_class(), yes, key)
+    redlight.mac.Ax.trusted(.Some(options)) != 0
+}
+
+/// Voert `action` uit op het actieve venster, met `gap` punten ruimte eromheen, en onthoudt in
+/// `saved` waar het stond. Met `glide` zet `step` het venster daarna in stappen op zijn plek.
+pub fn apply(action: Action, gap: f64, glide: bool, mut slide: Option<Slide>, mut saved: Vec<Saved>) -> Outcome needs { redlight.mac.Cf, redlight.mac.Objc, redlight.mac.Ax, std.sys.Clock } {
+    if !permitted(true) { return .NoPermission }
+    let pool = redlight.mac.Objc.pool_push()
+    defer redlight.mac.Objc.pool_pop(pool)
+    let ws = redlight.mac.Objc.shared_workspace(redlight.mac.Objc.workspace_class())
+    let .Some(front) = redlight.mac.Objc.frontmost(ws) else { return .NoWindow }
+    let pid = redlight.mac.Objc.pid(front)
+    let app = redlight.mac.Ax.app_create(pid)
+    defer redlight.mac.Cf.release(app)
+    // Een vastgelopen app mag Redlight niet laten hangen.
+    let _ = redlight.mac.Ax.set_timeout(app, 1.0)
+    let .Some(window) = redlight.mac.ax_attr(app, "AXFocusedWindow") else { return .NoWindow }
+    defer redlight.mac.Cf.release(window)
+    let .Some(seen) = redlight.mac.ax_frame(window) else { return .NoWindow }
+    let now = seen
+    if slide is .Some(busy) {
+        if redlight.mac.Cf.equal(busy.window, window) != 0 {
+            // Nog onderweg: reken vanaf de plek waar het venster heen ging, en buig van hieruit af.
+            now = busy.to
+            for i in 0..saved.len() { if saved[i].pid == pid { saved[i].after = now } }
+            redlight.mac.Cf.release(busy.window)
+            slide = .None
+        } else { finish(mut slide, mut saved) }
+    }
+    let all = screens()
+    if all.len() == 0 { return .NoWindow }
+    let ix = screen_of(all, now)
+    let to = target(action, now, all[ix], all[(ix + 1) % all.len()], gap)
+    let before = now
+    for i in 0..saved.len() {
+        if saved[i].pid == pid {
+            if action is .Restore { to = saved[i].before }
+            // Staat het nog waar wij het zetten, dan blijft de oorspronkelijke plek de plek om te herstellen.
+            if near(saved[i].after, now) { before = saved[i].before }
+        }
+    }
+    // De eerste stap verandert niets, maar laat zien of de app het toestaat.
+    if !redlight.mac.ax_step_frame(window, seen) { return .Refused }
+    let others: Vec<Saved> = []
+    for old in saved { if old.pid != pid { others.push(old.clone()) } }
+    saved = move others
+    if !(action is .Restore) { saved.push(Saved { pid, before, after: to }) }
+    slide = .Some(Slide { window: redlight.mac.Cf.retain(window), pid, from: seen, to, began: std.sys.Clock.now() })
+    if !glide || near(seen, to) { finish(mut slide, mut saved) }
+    .Done
+}
+
+/// Waar een paneel van `w` bij `h` komt: op het scherm met de muis, iets boven het midden. De
+/// oorsprong ligt linksonder, zoals macOS die voor eigen vensters gebruikt.
+pub fn panel_origin(w: f64, h: f64) -> redlight.mac.Point needs { redlight.mac.Cf, redlight.mac.Objc } {
+    let pool = redlight.mac.Objc.pool_push()
+    defer redlight.mac.Objc.pool_pop(pool)
+    let mouse = redlight.mac.Objc.mouse(redlight.mac.Objc.event_class())
+    let list = redlight.mac.Objc.screens(redlight.mac.Objc.screen_class())
+    let on = redlight.mac.Rect { x: 0.0, y: 0.0, w, h }
+    for i in 0..redlight.mac.Cf.array_count(list) {
+        let s = redlight.mac.Cf.array_at(list, i)
+        let f = redlight.mac.Objc.screen_frame(s)
+        let has = mouse.x >= f.x && mouse.x <= f.x + f.w && mouse.y >= f.y && mouse.y <= f.y + f.h
+        if has || i == 0 { on = redlight.mac.Objc.screen_visible(s) }
+        if has { break }
+    }
+    redlight.mac.Point { x: std.f64.round(on.x + (on.w - w) / 2.0), y: std.f64.round(on.y + (on.h - h) * 0.62) }
+}

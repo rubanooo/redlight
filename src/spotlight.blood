@@ -1,0 +1,300 @@
+/// Zoeken: een eigen lijst van apps, en bestanden en mappen via de Spotlight-index van macOS.
+namespace redlight.spotlight
+
+/// Een gevonden app, bestand of map.
+@derive(Eq, Show)
+pub struct Hit {
+    pub name: str
+    pub path: str
+    pub app: bool = false
+    pub score: i64 = 0
+    /// Andere namen, zie `synonyms`.
+    pub also: str = ""
+}
+
+/// Een lopende Spotlight-zoekopdracht.
+@derive(Copy, Eq)
+pub struct Search { query: Option<redlight.mac.Ref> = .None }
+
+/// Spotlight geeft treffers zonder rangorde terug; meer dan dit bekijken we niet.
+const MAX_SCANNED: i64 = 6000
+/// Zoveel bestanden komen er hooguit in de lijst.
+pub const MAX_FILES: u64 = 30
+
+const APP_DIRS: [str; 5] = [
+    "/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities"
+    "/System/Library/CoreServices/Applications"
+]
+
+/// Alle apps op deze Mac, met de naam zoals Finder die toont.
+pub fn list_apps(home: str) -> Vec<Hit> needs { redlight.mac.Cf, redlight.mac.Objc, std.sys.Fs } {
+    let pool = redlight.mac.Objc.pool_push()
+    defer redlight.mac.Objc.pool_pop(pool)
+    let out: Vec<Hit> = []
+    for dir in APP_DIRS { add_apps(dir, true, mut out) }
+    add_apps("$home/Applications", true, mut out)
+    add_app("/System/Library/CoreServices/Finder.app", mut out)
+    out
+}
+
+/// Wanneer er het laatst een app bij kwam of wegging in een van de mappen.
+pub fn apps_stamp(home: str) -> i64 needs { std.sys.Fs } {
+    let newest: i64 = 0
+    let dirs: Vec<str> = ["$home/Applications"]
+    for dir in APP_DIRS { dirs.push(dir.clone()) }
+    for dir in dirs {
+        let st = try { std.sys.Fs.stat(dir)? } catch { std.sys.IoError { .. } => continue }
+        if st.modified.ns > newest { newest = st.modified.ns }
+    }
+    newest
+}
+
+/// Voegt de apps in `dir` toe, en met `deeper` ook die in gewone submappen.
+fn add_apps(dir: str, deeper: bool, mut out: Vec<Hit>) needs { redlight.mac.Cf, redlight.mac.Objc, std.sys.Fs } {
+    let entries = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => return }
+    for e in entries {
+        if e.name.starts_with(".") { continue }
+        let path = "$dir/${e.name}"
+        if e.name.ends_with(".app") {
+            add_app(path, mut out)
+        } else if deeper && e.kind is .Dir {
+            add_apps(path, false, mut out)
+        }
+    }
+}
+
+fn add_app(path: str, mut out: Vec<Hit>) needs { redlight.mac.Cf, redlight.mac.Objc } {
+    for have in out { if have.path == path { return } }
+    let cf = redlight.mac.string_create(path)
+    defer redlight.mac.Cf.release(cf)
+    let manager = redlight.mac.Objc.default_manager(redlight.mac.Objc.file_manager_class())
+    let shown = redlight.mac.string_text(redlight.mac.Objc.display_name(manager, cf)) ?? file_name(path)
+    out.push(Hit { name: without_app(shown), path: path.clone(), app: true, also: redlight.synonyms.of(path) })
+}
+
+fn without_app(name: str) -> str {
+    if name.ends_with(".app") { name[0..name.len() - 4].clone() } else { name.clone() }
+}
+
+/// Het laatste deel van een pad.
+pub fn file_name(path: str) -> str {
+    let from = path.len()
+    let bytes = std.bytes.of_str(path).view_of()
+    while from > 0 && bytes[from - 1] != '/' { from -= 1 }
+    path[from..path.len()].clone()
+}
+
+/// Hoe goed `hit` bij `text` past, of `.None` als hij er niet bij past.
+pub fn score(mut m: fuzzy.Matcher, text: str, hit: Hit) -> Option<i64> {
+    let needle = text
+    let by_name = m.score_only(needle, hit.name)
+    // Een app is ook te vinden op de Engelse bestandsnaam: "Calculator" voor Rekenmachine.
+    let by_file: Option<i64> = if hit.app {
+        m.score_only(needle, std.bytes.of_str(without_app(file_name(hit.path))).view_of())
+    } else {
+        .None
+    }
+    // Bij gelijke stand gaat de echte naam voor een synoniem. Na een paar letters is een synoniem nog
+    // een gok, en komt het onder alle echte namen: "ca" is eerder Calculator dan Phone ("call").
+    let by_also: Option<i64> = if redlight.synonyms.find(hit.also, text) is .Some(name) { m.score_only(needle, name).map(|move n: i64| -> i64 { if needle.len() >= 4 || std.text.lower(name) == std.text.lower(needle) { n - 1 } else { n - 100_000 } }) } else { .None }
+    let found: Option<i64> = .None
+    for one in [by_name, by_file, by_also] {
+        if one is .Some(n) && (found is .None || n > (found ?? 0)) { found = .Some(n) }
+    }
+    let .Some(best) = found else { return .None }
+    // Bij gelijke stand wint de kortste naam, en daarna het bestand dat het minst diep staat.
+    .Some(best * 1000 - hit.name.len().to_i64() * 10 - depth(hit.path) * 40)
+}
+
+fn depth(path: str) -> i64 {
+    let n: i64 = 0
+    for b in std.bytes.of_str(path).view_of() { if b == '/' { n += 1 } }
+    n
+}
+
+/// Zet de beste `max` treffers voorop en gooit de rest weg.
+pub fn keep_best(mut hits: Vec<Hit>, max: u64) {
+    std.slice.sort_by(mut hits, |a: Hit, b: Hit| -> std.Ordering { b.score.cmp(a.score) })
+    if hits.len() > max { hits.truncate(max) }
+}
+
+/// De apps die bij `text` passen, beste eerst.
+pub fn match_apps(apps: Vec<Hit>, text: str, max: u64) -> Vec<Hit> {
+    let m = fuzzy.Matcher.new(.Insensitive)
+    let out: Vec<Hit> = []
+    for app in apps {
+        if score(mut m, text, app) is .Some(n) { out.push(Hit { score: n, ..app.clone() }) }
+    }
+    keep_best(mut out, max)
+    out
+}
+
+/// De Spotlight-vraag voor `text`: elk woord moet in de naam staan, ongeacht hoofdletters en accenten.
+pub fn predicate(text: str) -> Option<str> {
+    let out: str = ""
+    for word in std.text.split_whitespace(text) {
+        if out.len() > 0 { out.push(" && ") }
+        out.push("kMDItemFSName == \"*")
+        out.push(escape(word))
+        out.push("*\"cd")
+    }
+    if out.len() == 0 { .None } else { .Some(out) }
+}
+
+/// Maakt tekens onschadelijk die in een Spotlight-vraag een betekenis hebben.
+fn escape(word: str) -> str {
+    let s = std.text.replace(word, "\\", "\\\\")
+    s = std.text.replace(s, "\"", "\\\"")
+    s = std.text.replace(s, "*", "\\*")
+    std.text.replace(s, "'", "\\'")
+}
+
+/// Of een bestand op `path` in de lijst hoort: geen systeembestanden, caches of bouwresultaten.
+pub fn wanted(path: str) -> bool {
+    // iCloud Drive en andere cloudopslag staan in ~/Library, maar zijn gewoon van de gebruiker.
+    if path.contains("/Library/Mobile Documents/") || path.contains("/Library/CloudStorage/") {
+        return !path.contains("/.")
+    }
+    for prefix in ["/System/", "/Library/", "/usr/", "/private/", "/opt/", "/bin/", "/sbin/", "/cores/"] {
+        if path.starts_with(prefix) { return false }
+    }
+    for part in ["/Library/", "/node_modules/", "/.", ".app/", "/DerivedData/", "/__pycache__/", "/site-packages/"] {
+        if path.contains(part) { return false }
+    }
+    !path.ends_with(".app") && !path.ends_with("/node_modules")
+}
+
+/// Begint op de achtergrond te zoeken; `sync` wacht tot alles binnen is.
+pub fn start(text: str, sync: bool = false) -> Search needs { redlight.mac.Cf, redlight.mac.Md } {
+    let .Some(asked) = predicate(text) else { return Search {} }
+    ask(asked, sync)
+}
+
+/// Stelt een kant-en-klare Spotlight-vraag.
+pub fn ask(asked: str, sync: bool = false) -> Search needs { redlight.mac.Cf, redlight.mac.Md } {
+    let cf = redlight.mac.string_create(asked)
+    defer redlight.mac.Cf.release(cf)
+    let .Some(query) = redlight.mac.Md.query_create(.None, cf, .None, .None) else { return Search {} }
+    redlight.mac.Md.query_set_max(query, MAX_SCANNED)
+    if redlight.mac.Md.query_execute(query, if sync { 1 } else { 0 }) == 0 {
+        redlight.mac.Cf.release(query)
+        return Search {}
+    }
+    Search { query: .Some(query) }
+}
+
+/// Stopt `search` en geeft hem vrij.
+pub fn stop(mut search: Search) needs { redlight.mac.Cf, redlight.mac.Md } {
+    if search.query is .Some(query) {
+        redlight.mac.Md.query_stop(query)
+        redlight.mac.Cf.release(query)
+    }
+    search = Search {}
+}
+
+/// Of er een zoekopdracht loopt.
+pub fn Search.active(s: Search) -> bool { s.query is .Some(_) }
+
+/// Of Spotlight klaar is met zoeken.
+pub fn Search.done(s: Search) -> bool needs { redlight.mac.Md } {
+    let .Some(query) = s.query else { return true }
+    redlight.mac.Md.query_done(query) != 0
+}
+
+/// De beste bestanden die `search` tot nu toe vond.
+pub fn collect(search: Search, text: str) -> Vec<Hit> needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc } {
+    let out: Vec<Hit> = []
+    let .Some(query) = search.query else { return out }
+    let pool = redlight.mac.Objc.pool_push()
+    defer redlight.mac.Objc.pool_pop(pool)
+    redlight.mac.Md.query_pause(query)
+    defer redlight.mac.Md.query_resume(query)
+    let attr = redlight.mac.string_create("kMDItemPath")
+    defer redlight.mac.Cf.release(attr)
+    let m = fuzzy.Matcher.new(.Insensitive)
+    for i in 0..redlight.mac.Md.query_count(query) {
+        let .Some(item) = redlight.mac.Md.query_at(query, i) else { continue }
+        let .Some(value) = redlight.mac.Md.item_attr(item, attr) else { continue }
+        let found = redlight.mac.string_text(.Some(value))
+        redlight.mac.Cf.release(value)
+        let .Some(path) = found else { continue }
+        if !wanted(path) { continue }
+        let hit = Hit { name: file_name(path), path }
+        // Woorden mogen in elke volgorde staan; past de hele tekst niet, dan telt het eerste woord.
+        let n = score(mut m, text, hit) ?? score(mut m, first_word(text), hit) ?? 0
+        hit.score = n
+        out.push(move hit)
+        if out.len() >= 400 { keep_best(mut out, MAX_FILES) }
+    }
+    keep_best(mut out, MAX_FILES)
+    out
+}
+
+/// De paden die `search` vond, met de datum waarop het bestand gemaakt is.
+pub fn dated(search: Search) -> Vec<(str, f64)> needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc } {
+    let out: Vec<(str, f64)> = []
+    let .Some(query) = search.query else { return out }
+    let pool = redlight.mac.Objc.pool_push()
+    defer redlight.mac.Objc.pool_pop(pool)
+    let path_attr = redlight.mac.string_create("kMDItemPath")
+    defer redlight.mac.Cf.release(path_attr)
+    let date_attr = redlight.mac.string_create("kMDItemContentCreationDate")
+    defer redlight.mac.Cf.release(date_attr)
+    for i in 0..redlight.mac.Md.query_count(query) {
+        let .Some(item) = redlight.mac.Md.query_at(query, i) else { continue }
+        let .Some(value) = redlight.mac.Md.item_attr(item, path_attr) else { continue }
+        let found = redlight.mac.string_text(.Some(value))
+        redlight.mac.Cf.release(value)
+        let .Some(path) = found else { continue }
+        if !wanted(path) { continue }
+        let .Some(date) = redlight.mac.Md.item_attr(item, date_attr) else { continue }
+        out.push((path, redlight.mac.Cf.date_seconds(date)))
+        redlight.mac.Cf.release(date)
+    }
+    out
+}
+
+fn first_word(text: str) -> str {
+    let words = std.text.split_whitespace(text)
+    if words.len() == 0 { "" } else { words[0].clone() }
+}
+
+/// Opent een app, bestand of map zoals Finder dat doet.
+pub fn open(path: str) -> bool needs { redlight.mac.Cf } {
+    let .Some(url) = file_url(path) else { return false }
+    defer redlight.mac.Cf.release(url)
+    redlight.mac.Cf.open_url(url, .None) == 0
+}
+
+/// Opent een link, zoals een pagina van Systeeminstellingen.
+pub fn open_link(link: str) -> bool needs { redlight.mac.Cf } {
+    let cf = redlight.mac.string_create(link)
+    defer redlight.mac.Cf.release(cf)
+    let .Some(url) = redlight.mac.Cf.url_from_text(.None, cf, .None) else { return false }
+    defer redlight.mac.Cf.release(url)
+    redlight.mac.Cf.open_url(url, .None) == 0
+}
+
+/// Of Redlight Volledige schijftoegang heeft. Zonder laat Spotlight bestanden uit onder meer
+/// Downloads, Documenten en iCloud Drive stilletjes weg.
+pub fn sees_all_files(home: str) -> bool needs { std.sys.Fs } {
+    // Deze map is alleen met Volledige schijftoegang te lezen, en vraagt zelf niets.
+    try { let _ = std.sys.Fs.list("$home/Library/Application Support/com.apple.TCC")?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// Toont `path` in Finder.
+pub fn reveal(path: str) needs { redlight.mac.Cf, redlight.mac.Objc } {
+    let pool = redlight.mac.Objc.pool_push()
+    defer redlight.mac.Objc.pool_pop(pool)
+    let .Some(url) = file_url(path) else { return }
+    defer redlight.mac.Cf.release(url)
+    let ws = redlight.mac.Objc.shared_workspace(redlight.mac.Objc.workspace_class())
+    redlight.mac.Objc.reveal(ws, redlight.mac.Objc.array_of(redlight.mac.Objc.array_class(), url))
+}
+
+/// Een nieuwe CFURL voor een bestandspad; de aanroeper geeft hem vrij.
+fn file_url(path: str) -> Option<redlight.mac.Ref> needs { redlight.mac.Cf } {
+    let cf = redlight.mac.string_create(path)
+    defer redlight.mac.Cf.release(cf)
+    redlight.mac.Cf.url_from_path(.None, cf, 0, 0)
+}

@@ -1,0 +1,100 @@
+/// Afbeeldingen inlezen en andere programma's op de achtergrond starten.
+namespace redlight.media
+
+/// Een afbeelding als RGBA, vier bytes per pixel.
+pub struct Picture { pub rgba: Vec<u8>, pub w: u64, pub h: u64 }
+
+/// Leest een afbeelding, verkleind tot hoogstens `max` pixels per zijde.
+pub fn picture(path: str, max: i64) -> Option<Picture> needs { redlight.mac.Cf, redlight.mac.Cg, redlight.mac.Objc } {
+    let pool = redlight.mac.Objc.pool_push()
+    defer redlight.mac.Objc.pool_pop(pool)
+    let cf = redlight.mac.string_create(path)
+    defer redlight.mac.Cf.release(cf)
+    let .Some(url) = redlight.mac.Cf.url_from_path(.None, cf, 0, 0) else { return .None }
+    defer redlight.mac.Cf.release(url)
+    let .Some(source) = redlight.mac.Cg.source_from_url(url, .None) else { return .None }
+    defer redlight.mac.Cf.release(source)
+    let options = redlight.mac.Objc.new_dictionary(redlight.mac.Objc.mutable_dictionary_class())
+    let yes = redlight.mac.Objc.number_bool(redlight.mac.Objc.number_class(), true)
+    set(options, "kCGImageSourceCreateThumbnailFromImageAlways", yes)
+    set(options, "kCGImageSourceCreateThumbnailWithTransform", yes)
+    set(options, "kCGImageSourceThumbnailMaxPixelSize", redlight.mac.Objc.number_int(redlight.mac.Objc.number_class(), max))
+    let .Some(image) = redlight.mac.Cg.thumbnail(source, 0, .Some(options)) else { return .None }
+    defer redlight.mac.Cf.release(image)
+    pixels(image)
+}
+
+fn set(dictionary: redlight.mac.Ref, key: str, value: redlight.mac.Ref) needs { redlight.mac.Cf, redlight.mac.Objc } {
+    let cf = redlight.mac.string_create(key)
+    redlight.mac.Objc.put(dictionary, value, cf)
+    redlight.mac.Cf.release(cf)
+}
+
+fn pixels(image: redlight.mac.Ref) -> Option<Picture> needs { redlight.mac.Cf, redlight.mac.Cg } {
+    let w = redlight.mac.Cg.width(image)
+    let h = redlight.mac.Cg.height(image)
+    if w == 0 || h == 0 { return .None }
+    let space = redlight.mac.Cg.rgb()
+    defer redlight.mac.Cf.release(space)
+    // kCGImageAlphaPremultipliedLast
+    let .Some(canvas) = redlight.mac.Cg.canvas(0, w, h, 8, w * 4, space, 1) else { return .None }
+    defer redlight.mac.Cf.release(canvas)
+    redlight.mac.Cg.draw(canvas, 0.0, 0.0, w.to_f64(), h.to_f64(), image)
+    let .Some(done) = redlight.mac.Cg.snapshot(canvas) else { return .None }
+    defer redlight.mac.Cf.release(done)
+    let .Some(data) = redlight.mac.Cg.copy_data(redlight.mac.Cg.provider(done)) else { return .None }
+    defer redlight.mac.Cf.release(data)
+    let rgba = redlight.mac.data_bytes(data)
+    if rgba.len() != w * h * 4 { return .None }
+    // macOS rekent de doorzichtigheid al in de kleur; het venster wil de kleur los.
+    for i in 0..w * h {
+        let a = rgba[i * 4 + 3].to_u32()
+        if a == 0 || a == 255 { continue }
+        for c in 0..3u64 {
+            let v = rgba[i * 4 + c].to_u32() * 255 / a
+            rgba[i * 4 + c] = (if v > 255 { 255 } else { v }).to_u8()
+        }
+    }
+    .Some(Picture { rgba, w, h })
+}
+
+/// Een programma dat op de achtergrond loopt.
+@derive(Copy, Eq)
+pub struct Task { task: redlight.mac.Ref }
+
+/// Start `path` met `args` zonder erop te wachten. `path` moet bestaan.
+pub fn launch(path: str, args: Vec<str>) -> Task needs { redlight.mac.Cf, redlight.mac.Objc } {
+    let pool = redlight.mac.Objc.pool_push()
+    defer redlight.mac.Objc.pool_pop(pool)
+    let list = redlight.mac.Objc.new_array(redlight.mac.Objc.mutable_array_class())
+    for a in args {
+        let cf = redlight.mac.string_create(a)
+        redlight.mac.Objc.append(list, cf)
+        redlight.mac.Cf.release(cf)
+    }
+    let cf = redlight.mac.string_create(path)
+    defer redlight.mac.Cf.release(cf)
+    let task = redlight.mac.Objc.launch(redlight.mac.Objc.task_class(), cf, list)
+    Task { task: redlight.mac.Cf.retain(task) }
+}
+
+/// Of het programma klaar is. Daarna geeft `forget` het vrij.
+pub fn Task.done(t: Task) -> bool needs { redlight.mac.Objc } { redlight.mac.Objc.is_running(t.task) == 0 }
+
+/// Of het programma zonder fout is geëindigd; alleen geldig na `done`.
+pub fn Task.worked(t: Task) -> bool needs { redlight.mac.Objc } { redlight.mac.Objc.exit_status(t.task) == 0 }
+
+/// Laat het programma los en stopt het als het nog loopt.
+pub fn Task.forget(t: Task) needs { redlight.mac.Cf, redlight.mac.Objc } {
+    if !t.done() { redlight.mac.Objc.terminate(t.task) }
+    redlight.mac.Cf.release(t.task)
+}
+
+/// Of de inhoud van `path` alleen in de cloud staat. Zo'n bestand openen we niet voor een
+/// voorbeeld, want dan gaat macOS het downloaden.
+pub fn in_cloud(path: str) -> bool needs { redlight.mac.Libc } {
+    let st: [i64; 18] = [0; 18]
+    // `st_flags` staat in de bovenste helft van woord 14; 0x40000000 is SF_DATALESS.
+    let name: str = "$path\u{0}"
+    redlight.mac.Libc.lstat(name, mut st) != 0 || st[14] >> 32 & 0x4000_0000 != 0
+}

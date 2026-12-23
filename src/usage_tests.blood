@@ -1,0 +1,12 @@
+namespace redlight.usage
+
+test "vaak en kort geleden wint" {
+    let u = Usage {}
+    u.touch("oud", 0)
+    u.touch("oud", 0)
+    u.touch("nieuw", 1_209_600)
+    assert u.weight("oud", 1_209_600) == 0.5
+    assert u.weight("nieuw", 1_209_600) == 1.0
+    assert u.weight("onbekend", 5) == 0.0
+    assert u.latest()[0] == "nieuw" && u.latest()[1] == "oud"
+}

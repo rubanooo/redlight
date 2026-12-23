@@ -1,0 +1,44 @@
+/// De wisselkoersen van de Europese Centrale Bank, alleen opgehaald als je met valuta rekent.
+namespace redlight.rates
+
+const SOURCE: str = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
+const HALF_DAY: i64 = 43_200
+
+pub struct Fetch {
+    pub rates: redlight.units.Rates = redlight.units.Rates {}
+    /// Wanneer we het voor het laatst probeerden, in seconden.
+    pub tried: i64 = 0
+    pub task: Option<redlight.media.Task> = .None
+    pub failed: bool = false
+}
+
+pub fn load(dir: str) -> redlight.units.Rates needs { std.sys.Fs } {
+    let .Some(xml) = redlight.disk.read(dir, "rates.xml") else { return redlight.units.Rates {} }
+    redlight.units.parse_rates(xml)
+}
+
+/// Haalt nieuwe koersen op als de vorige keer lang genoeg geleden is; na een fout mag het eerder.
+pub fn Fetch.want(mut f: Fetch, dir: str, now: i64) needs { redlight.mac.Cf, redlight.mac.Objc } {
+    let wait = if f.failed || f.rates.list.len() == 0 { 30 } else { HALF_DAY }
+    if f.task is .Some(_) || now - f.tried < wait { return }
+    f.tried = now
+    f.task = .Some(redlight.media.launch("/usr/bin/curl", ["-fsS", "--max-time", "15", "-o", "$dir/rates.new", SOURCE.clone()]))
+}
+
+/// Waar als er net koersen binnen zijn of het ophalen is mislukt.
+pub fn Fetch.poll(mut f: Fetch, dir: str) -> bool needs { redlight.mac.Cf, redlight.mac.Objc, std.sys.Fs } {
+    let .Some(t) = f.task else { return false }
+    if !t.done() { return false }
+    let xml = if t.worked() { redlight.disk.read(dir, "rates.new") ?? "" } else { "" }
+    let fresh = redlight.units.parse_rates(xml)
+    t.forget()
+    f.task = .None
+    f.failed = fresh.list.len() == 0
+    if !f.failed {
+        // Lukt bewaren niet, dan zijn de koersen er nu wel, en haalt Redlight ze na een herstart opnieuw op.
+        let _ = redlight.disk.write(dir, "rates.xml", xml)
+        let _ = redlight.disk.remove("$dir/rates.new")
+        f.rates = fresh
+    }
+    true
+}

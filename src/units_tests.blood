@@ -1,0 +1,40 @@
+namespace redlight.units
+
+const XML: str = "<Cube><Cube time='2026-12-22'><Cube currency='USD' rate='1.25'/><Cube currency='GBP' rate='0.8'/></Cube></Cube>"
+
+fn to(text: str) -> str {
+    let .Some(c) = convert(text, parse_rates(XML), .Dutch) else { return "geen" }
+    let .Some(a) = c.to else { return "koers ontbreekt" }
+    "${c.from} = ${a.shown()} ${c.label}"
+}
+
+test "rekent eenheden om" {
+    assert to("10 mijl in km") == "10 mijl = 16,0934 km"
+    assert to("10 in in cm") == "10 inch = 25,4 cm"
+    assert to("100 c naar f") == "100 °C = 212 °F"
+    assert to("72f in c") == "72 °F = 22,2222 °C"
+    assert to("2+3 kg in g") == "5 kg = 5.000 g"
+    assert to("90 km/u in m/s") == "90 km/u = 25 m/s"
+    assert to("1,5 uur in min") == "1,5 uur = 90 minuten"
+}
+
+test "rekent valuta om" {
+    assert parse_rates(XML).day == "2026-12-22"
+    assert to("$100") == "100 USD = 80 EUR"
+    assert to("100 dollar in pond") == "100 USD = 64 GBP"
+    assert to("€10 in usd") == "10 EUR = 12,5 USD"
+    assert to("100 yen") == "koers ontbreekt"
+}
+
+test "laat gewone tekst met rust" {
+    assert to("km") == "geen"
+    assert to("10 km") == "geen"
+    assert to("10 km in kg") == "geen"
+    assert to("logo in figma") == "geen"
+}
+
+test "verstaat Engelse eenheden" {
+    assert to("90 minutes to hours") == "90 minuten = 1,5 uur"
+    let .Some(c) = convert("10 mijl in km", parse_rates(XML), .English) else { assert false; return }
+    assert c.from == "10 miles"
+}

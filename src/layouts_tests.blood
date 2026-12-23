@@ -1,0 +1,11 @@
+namespace redlight.layouts
+
+fn at(title: str) -> Placed { Placed { app: "a", title: title.clone(), x: 0.0, y: 0.0, w: 1.0, h: 1.0 } }
+
+test "koppelt vensters op titel en daarna op volgorde" {
+    let saved: Vec<Placed> = [at("Mail"), at("Agenda"), at("Notities")]
+    let found = pair(saved, ["Nieuw", "Agenda"])
+    assert found[0] == .Some(0)
+    assert found[1] == .Some(1)
+    assert pair(saved, ["1", "2", "3", "4"])[3] is .None
+}

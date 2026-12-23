@@ -1,0 +1,9 @@
+namespace redlight.lang
+
+test "volgt de eerste taal die Redlight kent" {
+    assert choose(["en-NL", "nl-NL"]) is .English
+    assert choose(["nl-BE", "en-GB"]) is .Dutch
+    assert choose(["de-DE", "nl-NL"]) is .Dutch
+    assert choose(["fr-FR"]) is .English
+    assert choose([]) is .English
+}

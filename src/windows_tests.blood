@@ -1,0 +1,72 @@
+namespace redlight.windows
+
+const MAIN: redlight.mac.Rect = redlight.mac.Rect { x: 0.0, y: 39.0, w: 1801.0, h: 1130.0 }
+const WIDE: redlight.mac.Rect = redlight.mac.Rect { x: -1628.0, y: -1440.0, w: 5120.0, h: 1440.0 }
+const WIN: redlight.mac.Rect = redlight.mac.Rect { x: 100.0, y: 100.0, w: 800.0, h: 600.0 }
+
+test "helften en derden sluiten zonder kier aan" {
+    let l = target(.LeftHalf, WIN, MAIN, WIDE)
+    let r = target(.RightHalf, WIN, MAIN, WIDE)
+    assert l.x == 0.0 && l.y == 39.0 && l.h == 1130.0
+    assert l.x + l.w == r.x
+    assert r.x + r.w == 1801.0
+    let a = target(.LeftThird, WIN, MAIN, WIDE)
+    let b = target(.CenterThird, WIN, MAIN, WIDE)
+    let c = target(.RightThird, WIN, MAIN, WIDE)
+    assert a.x + a.w == b.x && b.x + b.w == c.x && c.x + c.w == 1801.0
+}
+
+test "midden houdt de maat, volledig vult het scherm" {
+    let c = target(.Center, WIN, WIDE, MAIN)
+    assert c.w == 800.0 && c.h == 600.0
+    assert c.x == 532.0 && c.y == -1020.0
+    assert target(.Maximize, WIN, MAIN, WIDE) == MAIN
+}
+
+test "volgend scherm houdt de verhouding" {
+    let half = target(.LeftHalf, WIN, WIDE, MAIN)
+    let moved = target(.NextDisplay, half, WIDE, MAIN)
+    assert near(moved, target(.LeftHalf, WIN, MAIN, WIDE))
+}
+
+test "kiest het scherm waar het venster het meest op staat" {
+    let all: Vec<redlight.mac.Rect> = [MAIN, WIDE]
+    assert screen_of(all, WIN) == 0
+    assert screen_of(all, redlight.mac.Rect { x: 0.0, y: -500.0, w: 800.0, h: 600.0 }) == 1
+}
+
+test "rekent de oorsprong om naar linksboven" {
+    let r = flipped(redlight.mac.Rect { x: -1628.0, y: 1169.0, w: 5120.0, h: 1440.0 }, 1169.0)
+    assert r == WIDE
+}
+
+test "de ruimte is aan de rand en tussen vensters even groot" {
+    let l = target(.LeftHalf, WIN, MAIN, WIDE, 12.0)
+    let r = target(.RightHalf, WIN, MAIN, WIDE, 12.0)
+    assert l.x == 12.0 && l.y == 51.0 && l.h == 1106.0
+    assert r.x - (l.x + l.w) == 12.0
+    assert r.x + r.w == 1789.0
+    let top = target(.TopLeft, WIN, MAIN, WIDE, 12.0)
+    let low = target(.BottomLeft, WIN, MAIN, WIDE, 12.0)
+    assert low.y - (top.y + top.h) == 12.0 && low.y + low.h == 1157.0
+    assert target(.Maximize, WIN, MAIN, WIDE, 12.0) == inset(MAIN, 12.0)
+    assert target(.Center, WIN, MAIN, WIDE, 12.0) == target(.Center, WIN, MAIN, WIDE)
+}
+
+test "op het volgende scherm blijft de ruimte even groot" {
+    let l = target(.LeftHalf, WIN, WIDE, MAIN, 16.0)
+    assert near(target(.NextDisplay, l, WIDE, MAIN, 16.0), target(.LeftHalf, WIN, MAIN, WIDE, 16.0))
+    // Een los venster dat het scherm helemaal vult, houdt zijn eigen verhouding.
+    assert target(.NextDisplay, WIDE, WIDE, MAIN, 16.0) == MAIN
+}
+
+test "een glijdend venster komt precies aan en een vaste rand trilt niet" {
+    let from = target(.RightHalf, WIN, MAIN, WIDE)
+    let to = target(.RightTwoThirds, WIN, MAIN, WIDE)
+    assert between(from, to, 0.0) == from
+    assert between(from, to, 1.0) == to
+    for i in 0..21 {
+        let r = between(from, to, i.to_f64() / 20.0)
+        assert r.x + r.w == 1801.0 && r.x <= from.x && r.x >= to.x
+    }
+}

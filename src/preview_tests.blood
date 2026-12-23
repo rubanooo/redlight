@@ -1,0 +1,8 @@
+namespace redlight.preview
+
+test "toont grootte en soort" {
+    assert size(512) == "512 bytes"
+    assert size(1_550_000) == "1,6 MB"
+    assert extension("/a/b.c/Foto.JPEG") == "jpeg"
+    assert extension("/a/b.c/Makefile") == ""
+}
