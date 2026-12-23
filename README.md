@@ -18,11 +18,12 @@ Ze staan onder Systeeminstellingen › Privacy en beveiliging:
 
 - **Toegankelijkheid**: voor vensterbeheer en direct plakken.
 - **Volledige schijftoegang**: zonder laat macOS bestanden uit onder meer Downloads, Documenten en iCloud Drive weg uit de zoekresultaten.
+- **Automatisering**: voor de prullenmand, schijven uitwerpen, donkere modus, herstarten, uitzetten en uitloggen. macOS vraagt dit de eerste keer zelf.
 - **Schermopname**: om schermafbeeldingen te maken en tekst van het scherm te kopiëren.
 
 ## Sneltoetsen
 
-⌃⌥Spatie opent Redlight, ⌃⌥V de klembordgeschiedenis en ⌃⌥A een gesprek met Claude. De vensteracties staan in het paneel met hun toets erachter. Wijzigen kan bij Instellingen (⌘, in het paneel).
+⌃⌥Spatie opent Redlight, ⌃⌥V de klembordgeschiedenis, ⌃⌘Spatie de emoji (in plaats van het venster van macOS) en ⌃⌥A een gesprek met Claude. De vensteracties staan in het paneel met hun toets erachter. Wijzigen kan bij Instellingen (⌘, in het paneel).
 
 ## Zoeken
 
@@ -43,6 +44,26 @@ Een venster glijdt naar zijn nieuwe plek, behalve als Animaties uit staat of mac
 ## Vensterindelingen
 
 "Vensterindeling bewaren" onthoudt waar alle vensters staan, onder een naam. Die naam is daarna een opdracht en kan bij Instellingen een sneltoets krijgen. Apps die niet open zijn, worden overgeslagen. Er passen er tien.
+
+## Systeemopdrachten
+
+Vergrendelen, slaapstand, beeldscherm uit, schermbeveiliging, herstarten, uitzetten, uitloggen, donkere modus, volume, schijven uitwerpen, prullenmand legen en apps afsluiten. Bij herstarten, uitzetten en uitloggen vraagt macOS zelf om bevestiging; bij de prullenmand, alle apps afsluiten en forceren druk je twee keer. "App afsluiten" toont wat er openstaat: ↩ sluit af, ⌘⌫ forceert.
+
+## Plek en grootte
+
+Versleep het paneel aan de bovenbalk of de onderbalk. Stippellijnen tonen het midden van het scherm en de gewone hoogte; dichtbij klikt het paneel daarop vast, en ook op de randen. Trek aan de zijkanten, de onderkant of een onderhoek voor een andere maat. Pagina's met grafieken hebben hun eigen hoogte. Redlight onthoudt alles; "Plek en grootte van Redlight" in de instellingen zet het terug.
+
+## Activiteit
+
+"Activiteit bekijken" toont de afgelopen minuut van processor, geheugen en netwerk, met eronder wat het meeste gebruikt. Een app en al zijn hulpprocessen zijn samen één regel, en de losse onderdelen van macOS staan bij elkaar. Procenten zijn een deel van de hele Mac: 100% is alle kernen vol, anders dan in Activiteitenweergave, waar 100% één kern is. "Op schijf" is wat niet meer in het geheugen past; dat maakt een Mac traag.
+
+↩ of → klapt een regel met meer processen uit, ← klapt hem weer in. Zolang er iets openstaat, houdt alles zijn plek. De lijst staat op geheugen; ⌘S wisselt naar processor en terug, ⌘⌫ sluit af en ⌥⌘⌫ forceert, voor de hele groep of één proces; beide vragen het nog een keer. De grafieken lopen op de achtergrond door, de lijst alleen als hij openstaat.
+
+## Snelkoppelingen
+
+`gh redlight` zoekt op GitHub, `g` op Google, `yt` op YouTube en `gm` op Google Maps. Het zoekwoord alleen opent de site, behalve als het één letter is. Onder andere zoekresultaten staat altijd de eerste zoeklink, standaard Google.
+
+Een eigen link maak je bij "Snelkoppelingen beheren": typ een naam, een zoekwoord en de link, zoals `GitHub gh https://github.com/search?q={query}`. Zonder `{query}` opent hij gewoon. Dezelfde naam vervangt de vorige, ⌘⌫ verwijdert.
 
 ## Klembord
 
@@ -67,7 +88,7 @@ Dit werkt via [Claude Code](https://claude.com/claude-code) op je Mac, met de lo
 De code staat in `src/` en bestaat uit twee delen:
 
 - `core/` is de kern: paneel, zoeken naar apps en bestanden, sneltoetsen, instellingen en voorbeeld. De kern kent geen enkele plugin bij naam.
-- `plugins/` heeft een map per plugin: `clipboard`, `calculator`, `shots`, `windows` en `claude`. Elke plugin is bij Instellingen › Plugins uit te zetten; zijn opdrachten, sneltoetsen en instellingen verdwijnen dan mee.
+- `plugins/` heeft een map per plugin: `clipboard`, `calculator`, `shots`, `windows`, `claude`, `system`, `activity`, `links`, `emoji` en `confetti`. Elke plugin is bij Instellingen › Plugins uit te zetten; zijn opdrachten, sneltoetsen en instellingen verdwijnen dan mee.
 
 Een plugin beschrijft wat er moet staan (regels, een kaart, een voorbeeld, knoppen, instellingen) met de typen uit `core/contract.blood`; de kern tekent en bedient het. Een nieuwe plugin krijgt een eigen map en een regel in `plugins/plugins.blood`. Plugins worden meegebouwd en zijn niet los te installeren.
 

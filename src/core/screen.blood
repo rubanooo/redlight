@@ -13,14 +13,14 @@ pub fn permitted(ask: bool) -> bool needs { redlight.mac.Cf, redlight.mac.Objc, 
     redlight.mac.Ax.trusted(.Some(options)) != 0
 }
 
-/// Waar een paneel van `w` bij `h` komt: op het scherm met de muis, iets boven het midden. De
-/// oorsprong ligt linksonder, zoals macOS die voor eigen vensters gebruikt.
-pub fn panel_origin(w: f64, h: f64) -> redlight.mac.Point needs { redlight.mac.Cf, redlight.mac.Objc } {
+/// Het deel van het scherm met de muis waar vensters mogen staan, dus zonder menubalk en Dock. De oorsprong
+/// ligt linksonder, zoals macOS die voor eigen vensters gebruikt.
+pub fn free() -> redlight.mac.Rect needs { redlight.mac.Cf, redlight.mac.Objc } {
     let pool = redlight.mac.Objc.pool_push()
     defer redlight.mac.Objc.pool_pop(pool)
     let mouse = redlight.mac.Objc.mouse(redlight.mac.Objc.event_class())
     let list = redlight.mac.Objc.screens(redlight.mac.Objc.screen_class())
-    let on = redlight.mac.Rect { x: 0.0, y: 0.0, w, h }
+    let on = redlight.mac.Rect { x: 0.0, y: 0.0, w: 1440.0, h: 900.0 }
     for i in 0..redlight.mac.Cf.array_count(list) {
         let s = redlight.mac.Cf.array_at(list, i)
         let f = redlight.mac.Objc.screen_frame(s)
@@ -28,5 +28,23 @@ pub fn panel_origin(w: f64, h: f64) -> redlight.mac.Point needs { redlight.mac.C
         if has || i == 0 { on = redlight.mac.Objc.screen_visible(s) }
         if has { break }
     }
-    redlight.mac.Point { x: std.f64.round(on.x + (on.w - w) / 2.0), y: std.f64.round(on.y + (on.h - h) * 0.62) }
+    on
+}
+
+pub fn mouse() -> redlight.mac.Point needs { redlight.mac.Objc } { redlight.mac.Objc.mouse(redlight.mac.Objc.event_class()) }
+
+/// Het hele scherm waar de muis staat, met menubalk en Dock.
+pub fn whole() -> redlight.mac.Rect needs { redlight.mac.Cf, redlight.mac.Objc } {
+    let pool = redlight.mac.Objc.pool_push()
+    defer redlight.mac.Objc.pool_pop(pool)
+    let mouse = redlight.mac.Objc.mouse(redlight.mac.Objc.event_class())
+    let list = redlight.mac.Objc.screens(redlight.mac.Objc.screen_class())
+    let out = redlight.mac.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    for i in 0..redlight.mac.Cf.array_count(list) {
+        let f = redlight.mac.Objc.screen_frame(redlight.mac.Cf.array_at(list, i))
+        let has = mouse.x >= f.x && mouse.x <= f.x + f.w && mouse.y >= f.y && mouse.y <= f.y + f.h
+        if has || i == 0 { out = f }
+        if has { break }
+    }
+    out
 }

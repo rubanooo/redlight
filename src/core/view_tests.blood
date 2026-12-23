@@ -136,20 +136,20 @@ test "zoeken werkt in beide talen" {
     assert s.rows.len() == 1 && s.rows[0].title == "Space Around Windows"
 }
 
-test "het paneel vouwt open vanuit de zoekbalk en veert door" {
+test "het paneel zakt op zijn plek, veert door en houdt daarbij zijn maat" {
     let s = State { visible: true, left: 100.0, ceiling: 900.0, height: spring.rest(500.0) }
     s.opened = spring.Spring { at: 0.0, to: 1.0 }
-    let (x, _, w, h) = s.place()
-    assert w < WIDTH && h < 500.0 && x + w / 2.0 == 100.0 + WIDTH / 2.0
-    assert s.alpha() == 0.0
+    assert s.place() == (100.0, 428.0, WIDTH, 500.0)
+    assert s.alpha() == 0.0 && s.scale() < 0.95
+    // Voorbij de plek, maar nooit groter dan het venster.
     s.opened.at = 1.1
-    assert s.place().3 > 500.0 && s.alpha() == 1.0
+    assert s.place() == (100.0, 397.0, WIDTH, 500.0) && s.alpha() == 1.0 && s.scale() == 1.0
     s.opened = spring.rest(1.0)
-    assert s.place() == (100.0, 400.0, WIDTH, 500.0)
+    assert s.place() == (100.0, 400.0, WIDTH, 500.0) && s.scale() == 1.0
     // Met "Verminder beweging" vervaagt het alleen.
     s.opened.at = 0.5
     s.motion = .Reduced
-    assert s.place() == (100.0, 400.0, WIDTH, 500.0) && s.alpha() < 1.0
+    assert s.place() == (100.0, 400.0, WIDTH, 500.0) && s.scale() == 1.0 && s.alpha() < 1.0
 }
 
 test "het beginscherm begint met wat je het laatst gebruikte" {
@@ -193,4 +193,73 @@ test "wat je vaak gebruikt krijgt voorrang bij het zoeken" {
 test "vaak gebruikt telt alleen als de naam past" {
     assert begins("Google Chrome", "chr") && begins("Google Chrome", "gc") && begins("Offerte_mei-2026.pdf", "mei off")
     assert !begins("Google Chrome", "rome") && !begins("Google Chrome", "")
+}
+
+struct Trial { s: State, heard: Vec<str> = [] }
+
+fn draw_trial(t: Trial, mut v: ui.View<Msg>) { view(t.s, mut v) }
+
+/// Doet wat `handle` met slepen doet, met een muis die de test zelf verzet.
+fn hear(mut t: Trial, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Grab { grip } => { t.heard.push("pak"); grab(mut t.s, grip, mac.Point { x: 0.0, y: 0.0 }) }
+        .Drag => t.heard.push("sleep")
+        .Drop => { t.heard.push("los"); t.s.drag = .None }
+        .Over { grip } => { t.heard.push(if grip.sizes() { "rand" } else { "weg" }); t.s.over = grip }
+        .Run { .. } | .Activate | .Escape => t.heard.push("knop")
+        .Pick { .. } => t.heard.push("regel")
+        _ => {}
+    }
+    cmds
+}
+
+/// Klikt op `x`, `y` en beweegt daarna iets.
+fn press(s: State, x: f32, y: f32) -> Vec<str> {
+    let t = Trial { s: s.clone() }
+    let sh = ui.Window.headless(.Dark)
+    let w = ui.Scene.open<Msg>(64, s.place().2, s.place().3)
+    w.prefer(.Instant)
+    let _ = w.step_with(t, mut sh, ui.OutlineText {}, draw_trial)
+    w.input_with(mut t, .Down { x, y }, draw_trial, hear)
+    w.input_with(mut t, .Move { x: x + 1.0, y }, draw_trial, hear)
+    w.input_with(mut t, .Up { x: x + 1.0, y }, draw_trial, hear)
+    t.heard
+}
+
+test "de balken en randen slepen het paneel, regels en knoppen blijven werken" {
+    let s = State { visible: true, opened: spring.rest(1.0) }
+    refresh(mut s)
+    s.height = spring.rest(fitting(s))
+    let h = s.place().3
+    let dragged: Vec<str> = ["pak", "sleep", "los"]
+    assert press(s, 600.0, 30.0) == dragged && press(s, 30.0, 30.0) == dragged
+    assert press(s, 380.0, h - 25.0) == dragged
+    assert press(s, WIDTH - 3.0, 200.0) == dragged && press(s, 300.0, h - 3.0) == dragged
+    assert press(s, 300.0, 140.0) == ["regel"]
+    assert press(s, WIDTH - 50.0, h - 26.0) == ["knop"]
+    // In de getypte tekst zet een klik de cursor neer.
+    s.text = "zoek dit"
+    assert press(s, 80.0, 36.0).len() == 0 && press(s, 600.0, 36.0) == dragged
+}
+
+test "slepen verplaatst het paneel en onthoudt de plek" {
+    let on = mac.Rect { x: 0.0, y: 0.0, w: 1800.0, h: 1000.0 }
+    let s = State { visible: true, opened: spring.rest(1.0) }
+    refresh(mut s)
+    arrange(mut s, on)
+    let (left, top) = (s.left, s.ceiling)
+    grab(mut s, .Whole, mac.Point { x: 500.0, y: 500.0 })
+    assert drag(mut s, mac.Point { x: 501.0, y: 500.0 }, on) is .None && !drop_panel(mut s, on)
+    grab(mut s, .Whole, mac.Point { x: 500.0, y: 500.0 })
+    assert drag(mut s, mac.Point { x: 400.0, y: 560.0 }, on) is .Some(_)
+    assert s.left == left - 100.0 && s.ceiling == top + 60.0
+    assert drop_panel(mut s, on) && s.prefs.aside == -100 && s.prefs.above == 60
+    grab(mut s, .BottomRight, mac.Point { x: 500.0, y: 500.0 })
+    let h = s.height.at
+    let _ = drag(mut s, mac.Point { x: 600.0, y: 400.0 }, on)
+    assert s.wide == 860.0 && s.tall == h + 100.0 && s.place().3 == s.tall && fitting(s) == s.tall
+    assert drop_panel(mut s, on)
+    let again = State { prefs: s.prefs.clone() }
+    arrange(mut again, on)
+    assert again.left == s.left && again.ceiling == s.ceiling && again.wide == 860.0 && again.tall == s.tall
 }

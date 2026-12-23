@@ -22,6 +22,8 @@ pub enum Act {
     /// Neemt een nieuwe sneltoets op voor opdracht `ix`.
     Record { ix: u64 }
     ResetKeys
+    /// Zet het paneel terug op zijn gewone plek en maat.
+    ResetPlace
     Quit
     Plugin { act: plugins.Act }
 }
@@ -31,11 +33,19 @@ pub enum Icon {
     /// Het eigen pictogram van een app of bestand.
     File { path: str }
     Symbol { name: str }
+    Emoji { text: str }
 }
 
 /// Wat er rechts op een regel staat.
 @derive(Eq)
-pub enum Side { Text, Switch { on: bool }, Caps { caps: Vec<str> }, Recording }
+pub enum Side { Text, Switch { on: bool }, Caps { caps: Vec<str> }, Recording, Meters { list: Vec<Meter> } }
+
+/// Een getal met een balkje eronder; `level` loopt van 0 tot 1.
+@derive(Eq)
+pub struct Meter { pub text: str, pub level: f32, pub color: u32 }
+
+/// Een grafiek boven de lijst. De punten lopen van 0 tot 1, het nieuwste achteraan.
+pub struct Chart { pub title: str, pub value: str, pub note: str, pub color: u32, pub points: Vec<f32> }
 
 /// Een regel in de lijst.
 @derive(Eq)
@@ -46,6 +56,10 @@ pub struct Row {
     pub kind: str
     pub act: Act
     pub side: Side = .Text
+    /// Zoveel punten springt de regel in, voor iets dat onder de regel erboven hoort.
+    pub inset: f32 = 0.0
+    /// Of de regel uitgeklapt is; `.None` als er niets uit te klappen valt.
+    pub fold: Option<bool> = .None
     /// Het kopje boven deze regel, of leeg.
     pub head: str = ""
     /// Andere woorden waarop deze regel te vinden is, zoals de naam in de andere taal.
@@ -106,6 +120,8 @@ pub struct Face {
     pub empty: str = ""
     /// Of esc teruggaat naar het zoeken; anders sluit het paneel.
     pub back: bool = true
+    /// Meer dan 0: de regels staan als tegels in zoveel kolommen, met alleen hun pictogram.
+    pub columns: u64 = 0
 }
 
 /// Een regel voor een opdracht van Redlight.

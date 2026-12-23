@@ -1,0 +1,177 @@
+namespace redlight.activity
+
+test "leest de lijst van ps" {
+    let list = parse("    1 100:19.15   8800 /sbin/launchd\n  412   0:01,50 204800 /Applications/Mijn App.app/Contents/MacOS/Mijn App\n\nonzin\n")
+    assert list.len() == 2
+    assert list[0].pid == 1 && list[0].spent == 6_019_150_000_000 && list[0].memory == 8800 * 1024
+    assert list[1].spent == 1_500_000_000 && list[1].path.ends_with("MacOS/Mijn App")
+    assert spent("1:00:00.00") == 3_600_000_000_000
+}
+
+test "hulpjes horen bij hun app en macOS staat apart" {
+    let helper = place("/Applications/Google Chrome.app/Contents/Frameworks/X.framework/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper")
+    assert helper.key == "/Applications/Google Chrome.app" && helper.name.nl == "Google Chrome" && helper.ours
+    assert place("-zsh").key == "proces zsh" && place("/opt/homebrew/bin/node").ours
+    assert place("/usr/libexec/runningboardd").key == "macos" && place("/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock").key == "macos"
+    assert !place("/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder").ours
+    assert place("/System/Applications/Mail.app/Contents/MacOS/Mail").ours
+    assert place("/Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/Resources/bin/SimMetalHost").key == "simulator"
+    assert place("/x/mds").key == place("/y/mds_stores").key
+}
+
+test "telt een groep op als deel van de hele Mac" {
+    let list: Vec<Proc> = [Proc { pid: 5, spent: 3_000, memory: 10, path: "/A/B.app/x", ours: true }, Proc { pid: 6, spent: 1_000, memory: 20, path: "/A/B.app/y", ours: true }, Proc { pid: 7, spent: 500, memory: 99, path: "node", ours: true }]
+    let before: Map<i32, u64> = Map.new<i32, u64>()
+    // De eerste meting zegt nog niets over drukte.
+    let first = gather(list, before, 0.0)
+    assert first[0].cpu == 0.0
+    before.insert(5, 1_000)
+    before.insert(7, 500)
+    let g = gather(list, before, 10_000.0)
+    assert g.len() == 2 && g[0].cpu > 0.299 && g[0].cpu < 0.301 && g[0].memory == 30 && g[0].parts.len() == 2 && g[1].cpu == 0.0
+    sort(mut g, true)
+    assert g[0].key == "proces node"
+}
+
+test "cijfers zijn kort en leesbaar" {
+    assert percent(0.042) == "4,2%" && percent(0.236) == "24%" && percent(0.0) == "0%" && percent(1.0) == "100%"
+    assert room(25_769_803_776) == "24 GB" && room(1_288_490_189) == "1,2 GB" && room(52_428_800) == "50 MB"
+    assert speed(300.0) == "0 bytes/s" && speed(1_240_000.0) == "1,2 MB/s"
+}
+
+fn sample() -> redlight.State {
+    let s = redlight.State { visible: true, page: PAGE }
+    s.plugins.activity.by_memory = false
+    let cpu: Map<i32, u64> = Map.new<i32, u64>()
+    cpu.insert(1, 1)
+    s.plugins.activity.groups = gather([Proc { pid: 5, spent: 500, memory: 4_000_000_000, path: "/A/Mail.app/x", ours: true }, Proc { pid: 6, spent: 900, memory: 2_000, path: "node", ours: true }, Proc { pid: 7, spent: 100, memory: 5, path: "/usr/libexec/logd", ours: false }], cpu, 1_000.0)
+    s.plugins.activity.memory = Memory { total: 25_769_803_776, used: 20_000_000_000, swapped: 0, pressure: 2 }
+    for i in 0..70u64 { push(mut s.plugins.activity.cpu, i.to_f64() / 70.0) }
+    redlight.refresh(mut s)
+    s
+}
+
+test "de pagina toont grafieken en de drukste bovenaan" {
+    let s = sample()
+    assert s.charts.len() == 3 && s.charts[0].points.len() == POINTS && s.charts[0].note == "vooral node" && s.charts[1].title == "Geheugen · krap"
+    assert s.rows[0].title == "node" && s.rows[1].title == "Mail" && s.rows[2].title == "Logboek"
+    // Hoger dan de andere pagina's, maar op een klein scherm niet voorbij de rand.
+    assert redlight.fitting(s) == redlight.TALL_CHARTS && s.frame() == 10.0 * redlight.ROW_HEIGHT
+    s.space = 600.0
+    assert redlight.fitting(s) == 588.0
+    s.plugins.activity.by_memory = true
+    redlight.refresh(mut s)
+    assert s.rows[0].title == "Mail"
+}
+
+test "sorteert standaard op geheugen" { assert (Data {}).by_memory }
+
+test "de keuze blijft bij dezelfde app als de volgorde verandert" {
+    let s = sample()
+    s.selected = 1
+    s.plugins.activity.groups[0].cpu = 1.0
+    renew(mut s)
+    assert s.selected == 0 && s.rows[0].title == "Mail"
+}
+
+test "de pagina tekent zonder iets weg te laten" {
+    let s = sample()
+    let sh = ui.Window.headless(.Dark)
+    let w = ui.Scene.open<redlight.Msg>(64, redlight.WIDTH, redlight.fitting(s))
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, |s: redlight.State, mut v| { redlight.view(s, mut v) })
+    let drawn = w.slab.v.decl.canvases
+    assert drawn.len() == 3
+    for c in drawn { assert c.dropped == 0 }
+}
+
+test "de metingen van deze Mac kloppen met elkaar" {
+    provide { redlight.mac.Libc, std.sys.Host } {
+        let host = redlight.mac.Libc.host()
+        let m = memory(host)
+        assert m.total > 1_000_000_000 && m.used > 500_000_000 && m.used < m.total && m.pressure > 0
+        let c = counters(host)
+        assert c.total > c.busy && c.busy > 0 && c.received > 0
+        assert setting("hw.logicalcpu") > 0
+    }
+}
+
+fn grouped() -> redlight.State {
+    let s = redlight.State { visible: true, page: PAGE }
+    s.plugins.activity.by_memory = false
+    let list: Vec<Proc> = [
+        Proc { pid: 11, spent: 100, memory: 5_000_000, path: "/A/Web.app/Contents/MacOS/Web", ours: true }, Proc { pid: 12, spent: 400, memory: 9_000_000, path: "/A/Web.app/x/Web Helper", ours: true }
+        Proc { pid: 13, spent: 300, memory: 1_000_000, path: "node", ours: true }, Proc { pid: 14, spent: 50, memory: 2_000_000, path: "/usr/libexec/een", ours: false }, Proc { pid: 15, spent: 10, memory: 2_000_000, path: "/usr/libexec/twee", ours: false }
+    ]
+    let before: Map<i32, u64> = Map.new<i32, u64>()
+    before.insert(1, 1)
+    s.plugins.activity.groups = gather(list, before, 1_000.0)
+    redlight.refresh(mut s)
+    s
+}
+
+/// Klapt open of dicht zoals `fold`, zonder macOS iets te vragen.
+fn toggle(mut s: redlight.State, key: str) {
+    if unfolded(s.plugins.activity, key) { s.plugins.activity.unfolded.clear() } else { hold(mut s.plugins.activity); s.plugins.activity.unfolded.push(key.clone()) }
+    hold(mut s.plugins.activity)
+    redlight.refresh(mut s)
+}
+
+fn titles(s: redlight.State) -> Vec<str> { [r.title.clone() for r in s.rows] }
+
+test "een groep klapt uit tot zijn processen, de drukste eerst" {
+    let s = grouped()
+    assert titles(s) == ["Web", "node", "Overige onderdelen van macOS"]
+    assert s.rows[0].fold == .Some(false) && s.rows[1].fold is .None
+    toggle(mut s, "/A/Web.app")
+    assert titles(s) == ["Web", "Web Helper", "Web", "node", "Overige onderdelen van macOS"]
+    assert s.rows[0].fold == .Some(true) && s.rows[1].inset > 0.0 && s.rows[1].act == act(.Quit { key: "/A/Web.app", pid: 12 })
+    toggle(mut s, "/A/Web.app")
+    assert s.rows.len() == 3
+}
+
+test "zolang er iets openstaat blijft alles op zijn plek" {
+    let s = grouped()
+    toggle(mut s, "/A/Web.app")
+    s.plugins.activity.groups[1].cpu = 1.0
+    s.plugins.activity.groups[0].parts[0].cpu = 1.0
+    redlight.refresh(mut s)
+    assert titles(s) == ["Web", "Web Helper", "Web", "node", "Overige onderdelen van macOS"]
+    toggle(mut s, "/A/Web.app")
+    assert s.rows[0].title == "node"
+}
+
+test "zoeken vindt ook een proces in een groep" {
+    let s = grouped()
+    s.text = "helper"
+    redlight.refresh(mut s)
+    assert titles(s) == ["Web"]
+    toggle(mut s, "/A/Web.app")
+    assert titles(s) == ["Web", "Web Helper"]
+}
+
+test "pijltjes klappen alleen uit als het zoekveld leeg is" {
+    let s = grouped()
+    let right: u64 = 0
+    for a in redlight.actions(s) { if a.key is .Right { right += 1 } }
+    s.text = "web"
+    redlight.refresh(mut s)
+    for a in redlight.actions(s) { if a.key is .Right || a.key is .Left { right += 10 } }
+    assert right == 1
+    let shown = [a.title.clone() for a in redlight.actions(s) if a.shown]
+    assert shown == ["Op geheugen", "Forceer", "Afsluiten", "Uitklappen"]
+}
+
+test "vertelt wat een hulpproces doet" {
+    let l: redlight.lang.Lang = .Dutch
+    assert purpose(l, ["--type=renderer", "--x=1"], "") == "tabblad, venster of extensie"
+    assert purpose(l, ["--type=utility", "--utility-sub-type=network.mojom.NetworkService"], "") == "NetworkService"
+    assert purpose(l, ["/thuis/code/vite", "dev"], "/thuis") == "~/code/vite dev"
+}
+
+test "leest alleen de startwoorden en niet de omgeving" {
+    let raw = std.bytes.Bytes.new()
+    raw.push_u32_le(2)
+    raw.push_str("/bin/node\u{0}\u{0}\u{0}node\u{0}server.js\u{0}GEHEIM=1\u{0}")
+    assert words(raw.view_of(), raw.len()) == ["server.js"]
+}

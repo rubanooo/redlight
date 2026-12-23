@@ -52,17 +52,20 @@ pub struct Command {
     pub symbol: str
     pub act: redlight.Act
     pub detail: str = ""
+    /// Andere woorden waarop de opdracht te vinden is, gescheiden door `|`.
+    pub also: str = ""
     /// Het kopje bij de instellingen.
     pub group: redlight.lang.Name = redlight.lang.Name { nl: "Sneltoetsen", en: "Shortcuts" }
     /// De standaardtoets, of een lege naam als die er niet is.
     pub code: u32 = 0
     pub name: str = ""
+    pub mods: ui.Mods = ui.Mods { ctrl: true, opt: true }
 }
 
-/// De standaardtoets: ⌃⌥ met één andere toets.
+/// De standaardtoets, meestal ⌃⌥ met één andere toets.
 pub fn Command.preset(c: Command) -> Option<Chord> {
     if c.name.len() == 0 { return .None }
-    .Some(Chord { code: c.code, name: c.name.clone(), ctrl: true, opt: true, shift: false, cmd: false })
+    .Some(Chord { code: c.code, name: c.name.clone(), ctrl: c.mods.ctrl, opt: c.mods.opt, shift: c.mods.shift, cmd: c.mods.cmd })
 }
 
 /// Het id waaronder opdracht `ix` bij macOS wordt aangemeld.
@@ -141,7 +144,7 @@ pub fn pressed(key: ui.KeyIn, m: ui.Mods) -> Option<Chord> needs { redlight.mac.
 /// Meldt alle sneltoetsen opnieuw aan, of geen als `on` onwaar is. Geeft terug welke macOS weigerde.
 pub fn register(mut w: ui.Window, binds: Vec<Bind>, list: Vec<Command>, on: bool) -> Vec<str> needs { ui.WindowHost } {
     let refused: Vec<str> = []
-    for ix in 0..64u64 { let _ = w.unregister_hotkey(hotkey(ix)) }
+    for ix in 0..128u64 { let _ = w.unregister_hotkey(hotkey(ix)) }
     if !on { return refused }
     for ix in 0..list.len() {
         if chord(binds, list[ix]) is .Some(c) && !w.register_hotkey(hotkey(ix), c.code, c.mods()) { refused.push(c.shown()) }

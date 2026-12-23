@@ -15,6 +15,11 @@ const ROW_RADIUS: f32 = 15.0
 const LABEL_HEIGHT: f32 = 26.0
 const CARD_HEIGHT: f32 = 136.0
 const CARD_RADIUS: f32 = 20.0
+/// Zo breed is een getal met balkje, en zo hoog een grafiek.
+const METER: f32 = 72.0
+const GRAPH: f32 = 50.0
+/// Zoveel punten is een volle grafiek breed.
+pub const CHART_POINTS: u64 = 50
 /// Waar de gewone regels beginnen als de rekenkaart erboven staat.
 pub const UNDER_CARD: f32 = 198.0
 /// Waar de rekenkaart ophoudt als er niets onder staat.
@@ -66,6 +71,7 @@ fn sides(x: f32) -> ui.Insets { ui.Insets { left: x, right: x, top: 0.0, bottom:
 fn draw_icon(mut v: ui.View<Msg>, icon: Icon, on: bool) {
     match icon {
         .File { path } => v.icon("icon", path, ui.Size { w: ICON, h: ICON }, ui.IconSpec { kind: .File, tint: .Native {} })
+        .Emoji { text } => v.icon("icon", text, ui.Size { w: ICON, h: ICON }, ui.IconSpec { kind: .Emoji, tint: .Native {} })
         .Symbol { name } => v.system_symbol("icon", name, ICON, 17.0, 0, .Color { color: white(if on { 1.0 } else { 0.6 }) })
     }
 }
@@ -84,20 +90,21 @@ fn draw_row(mut v: ui.View<Msg>, s: State, ix: u64) {
     let title_font = ui.Font.sized(15.0, ui.FACE_MEDIUM)
     let small = small_font()
     let hover = if on { ui.Color.clear() } else { white(0.004) }
-    let base = ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(hover), radius: ROW_RADIUS, corners: .Squircle, pad: sides(10.0) }
+    let base = ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(hover), radius: ROW_RADIUS, corners: .Squircle, pad: ui.Insets { left: 10.0 + row.inset, right: 10.0, top: 0.0, bottom: 0.0 } }
     // Tijdens het scrollen beweegt een regel met de lijst mee, zonder eigen animatie.
     let style = v.style(if s.scrolled || s.scroll != s.scroll_to { base } else { arriving(base, 6.0) })
     let title_style = v.style(ui.Style { font: title_font, color: .Some(ink()) })
     let small_style = v.style(ui.Style { font: small, color: .Some(if on { white(0.6) } else { white(0.42) }) })
     let kind = if row.side is .Text { fit(mut v, row.kind, small, 150.0) } else { "" }
-    let side = if row.side is .Text { v.measure_text(kind, small) } else { 170.0 }
+    let side = if row.side is .Text { v.measure_text(kind, small) } else if row.side is .Meters { list } { list.len().to_f32() * (METER + 16.0) - 16.0 } else { 170.0 }
     // Binnen de regel: marges 20, het pictogram, vier tussenruimtes van 12 en 8 speling voor afronding.
-    let room = list_width(s) - 2.0 * LIST_PAD - 20.0 - ICON - 56.0 - side
+    let room = list_width(s) - 2.0 * LIST_PAD - 20.0 - ICON - 56.0 - side - row.inset - (if row.fold is .Some(_) { 26.0 } else { 0.0 })
     let title = fit(mut v, row.title, title_font, if row.detail.len() > 0 { room * 0.62 } else { room })
     let detail = fit(mut v, row.detail, small, room - v.measure_text(title, title_font), true)
     v.row(row_key(row), ui.Box { h: .Fixed(ROW_HEIGHT), gap: 12.0, align: .Center, style }) { mut v =>
         draw_icon(mut v, row.icon, on)
         v.text("title", title, title_style)
+        if row.fold is .Some(open) { v.system_symbol("fold", if open { "chevron.down" } else { "chevron.right" }, 14.0, 10.0, 2, .Color { color: muted() }) }
         v.text("detail", detail, small_style)
         v.space()
         match row.side {
@@ -105,7 +112,71 @@ fn draw_row(mut v: ui.View<Msg>, s: State, ix: u64) {
             .Switch { on } => draw_switch(mut v, on)
             .Caps { caps } => { v.row("caps", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v => for cap in caps { draw_cap(mut v, cap) } } }
             .Recording => draw_held(mut v, s.held, s.lang)
+            .Meters { list } => { v.row("meters", ui.Box { w: .Hug, gap: 16.0, align: .Center }) { mut v => for i in 0..list.len() { draw_meter(mut v, i, list[i]) } } }
         }
+    }
+}
+
+/// Een getal met een balkje eronder. Alle getallen staan recht onder elkaar.
+fn draw_meter(mut v: ui.View<Msg>, ix: u64, m: Meter) {
+    let font = small_font()
+    v.col("meter $ix", ui.Box { w: .Fixed(METER), h: .Hug, gap: 4.0 }) { mut v =>
+        v.row("number", ui.Box { h: .Fixed(17.0), align: .Center }) { mut v =>
+            v.space()
+            v.text("text", m.text, v.style(ui.Style { font, color: .Some(white(0.85)) }))
+        }
+        v.stack("bar", ui.Box { h: .Fixed(3.0), style: v.style(ui.Style { bg: .Some(white(0.015)), corners: .Capsule }) }) { mut v =>
+            let wide = METER * std.f32.clamp(m.level, 0.0, 1.0)
+            if wide >= 1.0 { v.rect("fill", ui.Box { w: .Fixed(wide), h: .Fixed(3.0), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(m.color, 0.9)), corners: .Capsule, transition: .Snap }) }) }
+        }
+    }
+}
+
+/// De grafieken naast elkaar, boven de lijst.
+fn draw_charts(mut v: ui.View<Msg>, s: State) {
+    let gap: f32 = 10.0
+    let n = s.charts.len()
+    let wide = std.f32.floor((s.wide - 2.0 * LIST_PAD - gap * (n - 1).to_f32()) / n.to_f32())
+    let inner = wide - 28.0
+    v.row("charts", ui.Box { h: .Fixed(CHARTS_HEIGHT), gap, style: v.style(ui.Style { pad: sides(LIST_PAD) }) }) { mut v =>
+        for i in 0..n {
+            let c = s.charts[i]
+            v.col("chart $i", ui.Box { w: .Fixed(wide), h: .Fixed(CHARTS_HEIGHT - gap), gap: 2.0, style: v.style(ui.Style { pad: ui.Insets.all(14.0), ..surface(CARD_RADIUS, 0.005) }) }) { mut v =>
+                let big = ui.Font.sized(17.0, ui.FACE_SEMIBOLD)
+                let small = ui.Font.sized(12.0, ui.FACE_MEDIUM)
+                let name = fit(mut v, c.title, ui.Font.sized(12.0, ui.FACE_SEMIBOLD), inner - v.measure_text(c.value, big) - 8.0)
+                v.row("top", ui.Box { h: .Fixed(22.0), align: .Center }) { mut v =>
+                    v.text("title", name, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(muted()) }))
+                    v.space()
+                    v.text("value", c.value, v.style(ui.Style { font: big, color: .Some(ink()) }))
+                }
+                v.text("note", fit(mut v, c.note, small, inner), v.style(ui.Style { font: small, color: .Some(muted()) }))
+                v.space()
+                v.canvas("line", ui.Size { w: inner, h: GRAPH }, |mut pen, _| { plot(mut pen, c.points, c.color, inner) })
+            }
+        }
+    }
+}
+
+/// Een lijn met een vlak eronder dat naar beneden vervaagt. De grafiek vult zich van rechts.
+fn plot(mut pen: ui.canvas.Ctx, points: Vec<f32>, color: u32, width: f32) {
+    let low = GRAPH - 1.0
+    let line = ui.canvas.StrokeStyle { width: 1.5, ink: ui.Color.from_rgb(color, 1.0), ..ui.canvas.StrokeStyle.plain(ui.Color.clear()) }
+    pen.line(ui.canvas.Pt.new(0.0, low), ui.canvas.Pt.new(width, low), ui.canvas.StrokeStyle.plain(white(0.02)))
+    let n = points.len()
+    if n < 2 { return }
+    let step = width / (CHART_POINTS - 1).to_f32()
+    let start = width - (n - 1).to_f32() * step
+    // Zonder zachte randen, anders zie je de naden tussen de vlakjes.
+    let sharp = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+    let (top, clear) = (ui.Color.from_rgb(color, 0.22), ui.Color.from_rgb(color, 0.02))
+    for i in 0..n - 1 {
+        let (x0, x1) = (start + i.to_f32() * step, start + (i + 1).to_f32() * step)
+        let (y0, y1) = (low - std.f32.clamp(points[i], 0.0, 1.0) * (low - 2.0), low - std.f32.clamp(points[i + 1], 0.0, 1.0) * (low - 2.0))
+        let (a, b, c, d) = (ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), ui.canvas.Pt.new(x1, low), ui.canvas.Pt.new(x0, low))
+        pen.tri(a, b, c, top, top, clear, sharp)
+        pen.tri(a, c, d, top, clear, clear, sharp)
+        pen.line(a, b, line)
     }
 }
 
@@ -166,6 +237,8 @@ fn draw_bar(mut v: ui.View<Msg>, s: State) {
                 border: .Some(clear), hover_border: .Some(clear), pressed_border: .Some(clear), caret_ink: .Some(t.accent)
             })
             v.field("query", face.hint, s.text, ui.FieldSpec { h: .Fixed(34.0), font: .Some(font), style: plain }) { move text => .Typed { text } }
+            // Het veld houdt klikken anders zelf vast.
+            listen_drag(mut v, s)
         }
     }
 }
@@ -255,19 +328,26 @@ fn draw_pill(mut v: ui.View<Msg>, s: State) {
     let first = s.pinned()
     let on_card = s.selected < first
     let start = if first > 0 { UNDER_CARD } else { 0.0 }
-    let to_y = if on_card { LABEL_HEIGHT } else { start + s.top_of(s.selected) + s.rows[s.selected].tall() - ROW_HEIGHT }
+    let tiles = s.lines.len() > 0
+    let line = s.line_of(s.selected)
+    let to_y = if tiles { s.lines[line].y + s.lines[line].tall - TILE_HEIGHT } else if on_card { LABEL_HEIGHT } else { start + s.top_of(s.selected) + s.rows[s.selected].tall() - ROW_HEIGHT }
     // De veer loopt over de hele lijst; het scrollen gaat er los af, zodat het vlak aan zijn regel vastzit.
     let y = v.spring("pill y", to_y, ui.motion.SWIFT) - (if on_card { 0.0 } else { shift(s) })
-    let h = v.spring("pill h", if on_card { CARD_HEIGHT } else { ROW_HEIGHT }, ui.motion.SWIFT)
+    let h = v.spring("pill h", if tiles { TILE_HEIGHT } else if on_card { CARD_HEIGHT } else { ROW_HEIGHT }, ui.motion.SWIFT)
+    let wide = if tiles { tile_width(s) } else { list_width(s) - 2.0 * LIST_PAD }
+    let x = v.spring("pill x", if tiles { (s.selected - s.lines[line].from).to_f32() * wide } else { 0.0 }, ui.motion.SWIFT)
     let radius = v.spring("pill r", if on_card { CARD_RADIUS } else { ROW_RADIUS }, ui.motion.SWIFT)
     // Onder de rekenkaart mag het vlak niet over de kop schuiven.
     if !on_card && first > 0 && s.scrolled && y < start { h = if h > start - y { h - (start - y) } else { 0.0 }; y = start }
     if h <= 0.0 { return }
     // Een lijst van één regel, want alleen een lijst kan iets boven zijn rand laten beginnen.
     v.list("behind", ui.Box { h: .Fill }, ui.ListAt { first: 0, end: 1, anchor: 0, top: y, count: 1, ..ui.ListAt.none() }) { mut v =>
-        v.rect("pill", ui.Box { h: .Fixed(h), style: v.style(ui.Style {
-            transition: .Snap, ..surface(radius, 0.013)
-        }) })
+        v.row("pill row", ui.Box { h: .Fixed(h) }) { mut v =>
+            v.spacer("push", .Fixed(x), .Fixed(1.0))
+            v.rect("pill", ui.Box { w: .Fixed(wide), h: .Fixed(h), style: v.style(ui.Style {
+                transition: .Snap, ..surface(radius, 0.013)
+            }) })
+        }
     }
 }
 
@@ -296,7 +376,40 @@ fn listen(mut v: ui.View<Msg>, ix: u64) {
     }
 }
 
+fn tile_width(s: State) -> f32 { (list_width(s) - 2.0 * LIST_PAD) / s.columns.to_f32() }
+
+/// De regels als tegels. Alleen de rijen die in beeld zijn, want het kunnen er honderden zijn.
+fn draw_tiles(mut v: ui.View<Msg>, s: State) {
+    let n = s.lines.len()
+    let from: u64 = 0
+    while from + 1 < n && s.lines[from].y + s.lines[from].tall <= shift(s) { from += 1 }
+    let to = from
+    while to < n && s.lines[to].y < shift(s) + s.frame() { to += 1 }
+    let wide = tile_width(s)
+    let style = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(white(0.004)), radius: ROW_RADIUS, corners: .Squircle })
+    v.list("scroll", ui.Box { h: .Fill }, ui.ListAt { first: from, end: to, anchor: from, top: s.lines[from].y - shift(s), count: n, ..ui.ListAt.none() }) { mut v =>
+        for i in from..to {
+            let line = s.lines[i]
+            v.col("line $i", ui.Box { h: .Hug }) { mut v =>
+                if s.rows[line.from].head.len() > 0 { draw_heading(mut v, s.rows[line.from].head) }
+                v.row("tiles", ui.Box { h: .Fixed(TILE_HEIGHT) }) { mut v =>
+                    for ix in line.from..line.to {
+                        v.row("tile $ix", ui.Box { w: .Fixed(wide), h: .Fill, align: .Center, justify: .Center, style }) { mut v =>
+                            if s.rows[ix].icon is .Emoji { text } { v.icon("icon", text, ui.Size { w: 42.0, h: 42.0 }, ui.IconSpec { kind: .Emoji, tint: .Native {} }) } else { draw_icon(mut v, s.rows[ix].icon, false) }
+                        }
+                        listen(mut v, ix)
+                    }
+                }
+                v.on_input { move e =>
+                    match e.kind { .Wheel { dy, precise, .. } => .Send(.Wheel { dy, precise }), _ => .Pass }
+                }
+            }
+        }
+    }
+}
+
 fn draw_rows(mut v: ui.View<Msg>, s: State) {
+    if s.lines.len() > 0 { draw_tiles(mut v, s); return }
     if s.rows.len() == 0 {
         let text = match s.page {
             .Search => if s.search.active() { s.lang.say("Zoeken…", "Searching…") } else { s.lang.say("Niets gevonden", "Nothing found") }
@@ -477,7 +590,7 @@ fn draw_footer(mut v: ui.View<Msg>, s: State) {
         // Een melding krijgt de hele breedte.
         if noted {
             let font = small_font()
-            let text = fit(mut v, s.note, font, WIDTH - 36.0)
+            let text = fit(mut v, s.note, font, s.wide - 36.0)
             v.text("note $text", text, v.style(arriving(ui.Style { font, color: .Some(ink()) }, 4.0)))
             return
         }
@@ -485,9 +598,49 @@ fn draw_footer(mut v: ui.View<Msg>, s: State) {
         let shown: u64 = 0
         for a in all { if a.shown { shown += 1 } }
         draw_escape(mut v, s, shown)
+        // Een tegel heeft geen naam onder zich; die staat hier.
+        if s.lines.len() > 0 && s.selected < s.rows.len() {
+            v.spacer("beside", .Fixed(10.0), .Fixed(1.0))
+            let font = small_font()
+            v.text("name", fit(mut v, s.rows[s.selected].title, font, 280.0), v.style(ui.Style { font, color: .Some(white(0.6)) }))
+        }
         v.space()
         v.row("actions", ui.Box { w: .Hug, h: .Fixed(38.0), gap: 4.0, align: .Center }) { mut v =>
             for a in move all { if a.shown { draw_action(mut v, a.title, a.caps, a.strong, a.msg.clone()) } }
+        }
+    }
+}
+
+/// Waar je het paneel vasthoudt op `x`, `y` vanaf linksboven. `typed` is hoe breed de tekst in het zoekveld
+/// is; daarop klikken zet de cursor neer, ernaast versleept het paneel.
+fn grip_at(s: State, x: f32, y: f32, typed: f32) -> frame.Grip {
+    if !(s.recording is .None) { return .Nothing }
+    let (_, _, w, h) = s.place()
+    let e = frame.edge(x, y, w, h)
+    if !(e is .Nothing) { return e }
+    if y > h - FOOTER_HEIGHT { return .Whole }
+    // De bovenbalk begint met het pictogram; daarna komt het veld.
+    if y < BAR_HEIGHT && (typed == 0.0 || x < 58.0 || x > 78.0 + typed) { .Whole } else { .Nothing }
+}
+
+/// Laat het paneel met de muis verplaatsen en van maat veranderen. Regels en knoppen gaan voor.
+fn listen_drag(mut v: ui.View<Msg>, s: State) {
+    let typed = if s.text.len() == 0 { 0.0 } else { v.measure_text(s.text, ui.Font.sized(21.0, ui.FACE_REGULAR)) }
+    v.on_input { move e =>
+        match e.kind {
+            .Down { button, .. } => {
+                let grip = grip_at(s, e.rect.x + e.x, e.rect.y + e.y, typed)
+                if button is .Left && !(grip is .Nothing) { .Send(.Grab { grip }) } else { .Pass }
+            }
+            .Move => {
+                if s.drag is .Some(_) { return .Send(.Drag) }
+                let grip = grip_at(s, e.rect.x + e.x, e.rect.y + e.y, typed)
+                let over: frame.Grip = if grip.sizes() { grip } else { .Nothing }
+                if over == s.over { .Pass } else { .Send(.Over { grip: over }) }
+            }
+            .Up { .. } | .Cancel => if s.drag is .Some(_) { .Send(.Drop) } else { .Pass }
+            .Leave => if s.over is .Nothing { .Pass } else { .Send(.Over { grip: .Nothing }) }
+            _ => .Pass
         }
     }
 }
@@ -501,6 +654,7 @@ fn bind_keys(mut v: ui.View<Msg>, s: State) {
     v.key(.Char { ch: 'q' }, cmd, .Shortcut { act: .Quit })
     v.key(.Up, none, .Move { by: -1 })
     v.key(.Down, none, .Move { by: 1 })
+    if s.lines.len() > 0 { v.key(.Left, none, .Step { by: -1 }); v.key(.Right, none, .Step { by: 1 }) }
     v.key(.Enter, none, .Activate)
     v.key(.Escape, none, .Escape)
     // De hoofdactie is altijd ↩ en staat hierboven al.
@@ -517,7 +671,9 @@ pub fn view(s: State, mut v: ui.View<Msg>) {
     v.col("glass", ui.Box { h: .Fill, style: edge }) { mut v => v.col("root", ui.Box { h: .Fill, style: root }) { mut v =>
         draw_bar(mut v, s)
         v.row("middle", ui.Box { h: .Fill }) { mut v =>
-            if s.paper is .Some(p) { draw_paper(mut v, s, p) } else { draw_list(mut v, s) }
+            if s.paper is .Some(p) { draw_paper(mut v, s, p) } else if s.charts.len() > 0 {
+                v.col("measured", ui.Box { h: .Fill }) { mut v => draw_charts(mut v, s); draw_list(mut v, s) }
+            } else { draw_list(mut v, s) }
             if s.split() { draw_preview(mut v, s) }
         }
         v.spacer("air", .Fill, .Fixed(10.0 - 2.0 * EDGE))
@@ -530,4 +686,5 @@ pub fn view(s: State, mut v: ui.View<Msg>) {
             }
         }
     } }
+    listen_drag(mut v, s)
 }

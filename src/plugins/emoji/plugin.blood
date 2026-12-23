@@ -1,0 +1,197 @@
+/// Emoji als plugin: een raster om in te zoeken, op Nederlandse en Engelse namen.
+namespace redlight.emoji
+
+pub struct Entry {
+    /// De emoji zonder huidskleur.
+    pub text: str
+    /// Of hij een huidskleur kan krijgen.
+    pub toned: bool
+    /// De plek van zijn groep in `GROUPS`.
+    pub group: u64
+    pub nl: str
+    pub en: str
+    /// Alle woorden om op te zoeken, zonder hoofdletters en elk met een spatie ervoor.
+    pub words: str
+}
+
+pub struct Data {
+    /// Leeg tot de pagina voor het eerst opengaat.
+    pub all: Vec<Entry> = []
+    pub used: redlight.usage.Usage = redlight.usage.Usage {}
+}
+
+@derive(Copy, Eq)
+pub enum Act {
+    Paste { ix: u64 }
+    Copy { ix: u64 }
+    /// Kiest de volgende huidskleur.
+    Skin
+}
+
+const PAGE: redlight.Page = .Plugin { id: .Emoji }
+const COLUMNS: u64 = 10
+const TONES: [str; 6] = ["", "🏻", "🏼", "🏽", "🏾", "🏿"]
+
+/// Andere woorden bij veelgebruikte emoji; de namen van macOS zijn nogal letterlijk.
+const MORE: [(str, str); 28] = [
+    ("😂", "lachen lol haha grappig funny laugh"), ("🤣", "lachen lol haha rofl laugh"), ("😀", "blij lachen happy smile"), ("😊", "blij lief happy smile blush"), ("😍", "verliefd love")
+    ("😘", "kus kusje kiss"), ("😎", "cool stoer"), ("😭", "huilen verdrietig cry sad"), ("😢", "huilen verdrietig cry sad"), ("😡", "boos kwaad angry mad"), ("😱", "schrik bang scared omg")
+    ("🤔", "denken hmm nadenken think"), ("🤷", "geen idee weet niet shrug dunno"), ("🤦", "facepalm zucht"), ("🙏", "dank bedankt alsjeblieft bidden thanks please pray"), ("👍", "goed ok top prima like yes")
+    ("👎", "slecht nee dislike no"), ("👏", "applaus klappen bravo clap"), ("👋", "hoi hallo doei zwaaien hello bye wave"), ("💪", "sterk kracht strong muscle"), ("❤️", "hart liefde love heart"), ("🔥", "lit hot vuur")
+    ("🎉", "feest hoera gefeliciteerd party congrats tada"), ("🚀", "lancering snel launch ship"), ("✅", "klaar gedaan vinkje done check"), ("❌", "fout nee kruis wrong no"), ("💯", "honderd perfect"), ("👀", "kijken look eyes")
+]
+
+fn act(a: Act) -> redlight.Act { .Plugin { act: .Emoji { act: a } } }
+
+pub fn info() -> redlight.plugins.Info {
+    redlight.plugins.Info {
+        key: "emoji", symbol: "face.smiling", name: redlight.lang.Name { nl: "Emoji's", en: "Emoji" }
+        about: redlight.lang.Name { nl: "zoeken en plakken", en: "search and paste" }
+    }
+}
+
+/// ⌃⌘Spatie is ook de toets van macOS voor zijn eigen emojivenster; Redlight krijgt hem als eerste.
+pub fn commands() -> Vec<redlight.keys.Command> {
+    [redlight.keys.Command { id: "emoji", title: "Emoji zoeken", en: "Search Emoji", symbol: "face.smiling", act: .Toggle { page: PAGE }, code: 49, name: "Spatie", mods: ui.Mods { ctrl: true, cmd: true } }]
+}
+
+pub fn settings(s: redlight.State) -> Vec<redlight.Row> {
+    let l = s.lang
+    [redlight.setting(l, "Emoji", "hand.raised", redlight.lang.Name { nl: "Huidskleur", en: "Skin Tone" }, l.say("voor handen en mensen", "for hands and people"), tint("👋", s.prefs.skin), act(.Skin), .Text)]
+}
+
+/// `text` in huidskleur `tone`: 0 is geel, 1 tot en met 5 van licht naar donker.
+fn tint(text: str, tone: u64) -> str {
+    if tone == 0 || tone >= TONES.len { return text.clone() }
+    let out: str = ""
+    let n: u64 = 0
+    for c in std.text.chars(text) {
+        let one: str = ""
+        let _ = one.push_scalar(c)
+        // De huidskleur komt in plaats van het teken dat om een gekleurd plaatje vraagt.
+        if !(n == 1 && one == "\u{fe0f}") { out.push(one) }
+        if n == 0 { out.push(TONES[tone]) }
+        n += 1
+    }
+    out
+}
+
+fn shown(s: redlight.State, e: Entry) -> str { if e.toned { tint(e.text, s.prefs.skin) } else { e.text.clone() } }
+
+/// Woorden zonder hoofdletters en leestekens, elk met een spatie ervoor.
+fn searchable(text: str) -> str {
+    let plain = std.text.lower(text)
+    for sign in ["-", "’", "'", ":", ",", "(", ")", "“", "”"] { plain = std.text.replace(plain, sign, " ") }
+    " $plain"
+}
+
+fn entry(text: str, toned: bool, group: u64, nl: str, en: str) -> Entry {
+    let words = searchable("$nl $en")
+    for m in MORE { if m.0 == text { words.push(" "); words.push(m.1) } }
+    Entry { text: text.clone(), toned, group, nl: nl.clone(), en: en.clone(), words }
+}
+
+/// Haalt bij de eerste keer de namen op; macOS heeft ze in elke taal.
+pub fn opened(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc } {
+    if s.plugins.emoji.all.len() > 0 { return }
+    let plain: Vec<(str, bool, u64)> = []
+    for g in 0..GROUPS.len {
+        for word in std.text.split(GROUPS[g].list, " ") {
+            let toned = word.starts_with("+")
+            plain.push((if toned { word[1..word.len()].clone() } else { word.clone() }, toned, g))
+        }
+    }
+    let keys = [p.0.clone() for p in plain]
+    let nl = redlight.mac.emoji_names("nl", keys)
+    let en = redlight.mac.emoji_names("en", keys)
+    for i in 0..plain.len() { s.plugins.emoji.all.push(entry(plain[i].0, plain[i].1, plain[i].2, nl[i], en[i])) }
+}
+
+fn tile(s: redlight.State, ix: u64, head: str) -> redlight.Row {
+    let e = s.plugins.emoji.all[ix]
+    redlight.Row { icon: .Emoji { text: shown(s, e) }, title: s.lang.say(e.nl, e.en), detail: "", kind: "", act: act(.Paste { ix }), head: head.clone() }
+}
+
+pub fn rows(s: redlight.State) -> Vec<redlight.Row> {
+    let typed = std.text.trim(searchable(s.text))
+    if typed.len() > 0 { return found(s, typed) }
+    let out: Vec<redlight.Row> = []
+    let all = s.plugins.emoji.all
+    // Twee rijen met wat je vaak gebruikt.
+    let often: Vec<(f64, u64)> = []
+    for ix in 0..all.len() { let w = s.plugins.emoji.used.weight(all[ix].text, s.now); if w > 0.05 { often.push((w, ix)) } }
+    sort(mut often)
+    for o in often {
+        if out.len() >= 2 * COLUMNS { break }
+        out.push(tile(s, o.1, if out.len() == 0 { s.lang.say("Vaak gebruikt", "Frequently Used") } else { "" }))
+    }
+    let last = GROUPS.len
+    for ix in 0..all.len() {
+        let g = all[ix].group
+        out.push(tile(s, ix, if g == last { "" } else { s.lang.say(GROUPS[g].nl, GROUPS[g].en) }))
+        last = g
+    }
+    out
+}
+
+/// Het hoogste gewicht eerst; bij gelijk gewicht blijft de volgorde van de tabel.
+fn sort(mut list: Vec<(f64, u64)>) {
+    std.slice.sort_by(mut list, |a: (f64, u64), b: (f64, u64)| -> std.Ordering { if a.0 > b.0 || (a.0 == b.0 && a.1 < b.1) { .Less } else { .Greater } })
+}
+
+/// Waar elk getypt woord een woord uit de naam begint: wat je vaak gebruikt eerst, dan de namen die ermee beginnen.
+fn found(s: redlight.State, typed: str) -> Vec<redlight.Row> {
+    let parts: Vec<str> = []
+    for w in std.text.split(typed, " ") { if w.len() > 0 { parts.push(w.clone()) } }
+    let hits: Vec<(f64, u64)> = []
+    for ix in 0..s.plugins.emoji.all.len() {
+        let e = s.plugins.emoji.all[ix]
+        let fits = e.text == s.text
+        if !fits { fits = true; for w in parts { if !e.words.contains(" $w") { fits = false } } }
+        if !fits { continue }
+        let weight = s.plugins.emoji.used.weight(e.text, s.now) * 10.0
+        for name in [std.text.lower(e.nl), std.text.lower(e.en)] { if name == typed { weight += 2.0 } else if name.starts_with(typed) { weight += 1.0 } }
+        // Een bekend woord wint: "hart" is eerst het rode hart.
+        for m in MORE { if m.0 == e.text && " ${m.1} ".contains(" $typed ") { weight += 3.0 } }
+        hits.push((weight, ix))
+    }
+    sort(mut hits)
+    [tile(s, h.1, "") for h in hits]
+}
+
+pub fn face(s: redlight.State) -> redlight.Face {
+    redlight.Face { symbol: "face.smiling", hint: s.lang.say("Zoek een emoji…", "Search emoji…"), empty: s.lang.say("Geen emoji gevonden", "No emoji found"), columns: COLUMNS }
+}
+
+pub fn actions(s: redlight.State, chosen: Option<redlight.Act>) -> Vec<redlight.Action> {
+    let .Some(.Plugin { act: .Emoji { act: .Paste { ix } } }) = chosen else { return [] }
+    let copy = redlight.Action { title: s.lang.say("Kopiëren", "Copy"), caps: ["⌘", "↩"], key: .Enter, mods: ui.Mods { cmd: true }, msg: .Run { act: act(.Copy { ix }) } }
+    if s.prefs.paste { [copy, redlight.enter_action(s.lang.say("Plakken", "Paste"))] } else { [redlight.enter_action(s.lang.say("Kopiëren", "Copy"))] }
+}
+
+pub fn run(mut s: redlight.State, a: Act, mut cmds: ui.Cmds<redlight.Msg>) needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc, redlight.mac.Ax, redlight.mac.Libc, std.sys.Fs, std.sys.Clock } {
+    match a {
+        .Paste { ix } => {
+            if ix >= s.plugins.emoji.all.len() { return }
+            let text = use_one(mut s, ix)
+            redlight.paste(mut s, redlight.board.Entry { text, app: "Redlight" }, false, mut cmds)
+        }
+        .Copy { ix } => {
+            if ix >= s.plugins.emoji.all.len() { return }
+            let text = use_one(mut s, ix)
+            redlight.run(mut s, .Copy { text }, mut cmds)
+        }
+        .Skin => { s.prefs.skin = (s.prefs.skin + 1) % TONES.len; redlight.keep_prefs(mut s) }
+    }
+}
+
+/// Telt het gebruik mee en geeft de emoji zoals hij geplakt wordt.
+fn use_one(mut s: redlight.State, ix: u64) -> str needs { std.sys.Fs } {
+    let text = s.plugins.emoji.all[ix].text.clone()
+    s.plugins.emoji.used.touch(text, s.now)
+    // Mislukt dit, dan is alleen "Vaak gebruikt" de volgende keer niet bijgewerkt.
+    let _ = redlight.usage.save(s.plugins.emoji.used, redlight.data_dir(s.home), FILE)
+    shown(s, s.plugins.emoji.all[ix])
+}
+
+pub const FILE: str = "emoji.json"

@@ -45,9 +45,9 @@ pub fn Usage.latest(s: Usage) -> Vec<str> {
 
 fn heavier(a: f64, b: f64) -> std.Ordering { if a > b { .Less } else if a < b { .Greater } else { .Equal } }
 
-pub fn load(dir: str) -> Usage needs { std.sys.Fs } {
-    let .Some(text) = redlight.disk.read(dir, "usage.json") else { return Usage {} }
+pub fn load(dir: str, name: str) -> Usage needs { std.sys.Fs } {
+    let .Some(text) = redlight.disk.read(dir, name) else { return Usage {} }
     try { std.json.decode<Usage>(text)? } catch { std.json.Bad { .. } => Usage {} }
 }
 
-pub fn save(s: Usage, dir: str) -> bool needs { std.sys.Fs } { redlight.disk.write(dir, "usage.json", std.json.encode(s)) }
+pub fn save(s: Usage, dir: str, name: str) -> bool needs { std.sys.Fs } { redlight.disk.write(dir, name, std.json.encode(s)) }

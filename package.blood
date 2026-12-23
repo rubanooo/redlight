@@ -21,6 +21,8 @@ Package {
             // Afbeeldingen
             "CGImage*", "CGBitmapContext*", "CGContextDrawImage", "CGColorSpaceCreateDeviceRGB", "CGDataProviderCopyData",
             "lstat",
+            // Activiteit
+            "proc_pid_rusage", "mach_host_self", "host_statistics64", "mach_timebase_info", "sysctl", "sysctlbyname", "kill",
             // Objective-C
             "objc_*", "sel_*",
             "NSPasteboard", "generalPasteboard", "changeCount", "stringForType:", "types", "containsObject:",
@@ -32,20 +34,26 @@ Package {
             "NSEvent", "mouseLocation", "eventWithCGEvent:", "charactersIgnoringModifiers",
             "SMAppService", "mainAppService", "status", "registerAndReturnError:", "unregisterAndReturnError:",
             "NSApplication", "sharedApplication", "windows", "setAnimationBehavior:", "setAlphaValue:", "orderOut:", "orderFrontRegardless", "makeKeyWindow",
+            "contentView", "layer", "setValue:forKeyPath:",
+            // Confetti
+            "NSWindow", "setOpaque:", "setBackgroundColor:", "NSColor", "clearColor",
+            "setIgnoresMouseEvents:", "ignoresMouseEvents", "setLevel:", "setCollectionBehavior:", "setWantsLayer:", "addSublayer:",
+            "CAShapeLayer", "setPath:", "setStrokeColor:", "CGColorCreateSRGB", "CGPathCreateMutable", "CGPathMoveToPoint", "CGPathAddLineToPoint",
+            "CAEmitterLayer", "CAEmitterCell", "setEmitterCells:", "CGImage", "CACurrentMediaTime",
             "accessibilityDisplayShouldReduceMotion",
-            "NSNumber", "numberWithBool:", "numberWithLongLong:",
+            "NSNumber", "numberWithBool:", "numberWithLongLong:", "numberWithDouble:",
             "NSMutableDictionary", "dictionary", "setObject:forKey:",
             "NSMutableArray", "array", "addObject:",
             "NSBundle", "mainBundle", "executablePath", "alloc", "init",
             "VNRecognizeTextRequest", "setAutomaticallyDetectsLanguage:", "VNImageRequestHandler", "initWithURL:options:",
             "performRequests:error:", "results", "topCandidates:", "string",
-            "NSTask", "launchedTaskWithLaunchPath:arguments:", "isRunning", "terminationStatus", "terminate",
+            "NSTask", "launchedTaskWithLaunchPath:arguments:", "isRunning", "terminationStatus", "terminate", "forceTerminate", "bundleURL", "path",
             "NSData", "dataWithContentsOfFile:", "dataForType:", "setData:forType:",
             "NSBitmapImageRep", "imageRepWithData:", "representationUsingType:properties:", "pixelsWide", "pixelsHigh",
             "runningApplications", "activationPolicy", "bundleIdentifier",
-            "NSDictionary", "dictionaryWithObject:forKey:",
+            "NSDictionary", "dictionaryWithObject:forKey:", "dictionaryWithContentsOfFile:", "objectForKey:",
             "NSArray", "arrayWithObject:",
         ]
-        macos: Link { frameworks: ["AppKit", "ApplicationServices", "CoreFoundation", "CoreGraphics", "CoreServices", "ImageIO", "ServiceManagement", "Vision"] }
+        macos: Link { frameworks: ["AppKit", "ApplicationServices", "CoreFoundation", "CoreGraphics", "CoreServices", "ImageIO", "QuartzCore", "ServiceManagement", "Vision"] }
     }
 }

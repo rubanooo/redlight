@@ -1,0 +1,45 @@
+namespace redlight.links
+
+fn typed(text: str) -> redlight.State {
+    let s = redlight.State { visible: true, text: text.clone() }
+    redlight.refresh(mut s)
+    s
+}
+
+fn opens(r: redlight.Row) -> str { if r.act is .Plugin { act: .Links { act: .Open { ix, query } } } { "$ix:$query" } else { "" } }
+
+test "een zoekwoord met tekst staat bovenaan" {
+    let s = typed("gh red light")
+    assert opens(s.rows[0]) == "1:red light"
+    assert opens(typed("GH  redlight").rows[0]) == "1:redlight"
+    // Het zoekwoord alleen opent de site, en staat er dan maar één keer.
+    let bare = typed("gh")
+    let n: u64 = 0
+    for r in bare.rows { if opens(r) == "1:" { n += 1 } }
+    assert opens(bare.rows[0]) == "1:" && n == 1
+}
+
+test "zonder zoekwoord staat Google onder de resultaten, vóór Claude" {
+    let s = typed("xqzv iets")
+    assert opens(s.rows[0]) == "0:xqzv iets" && s.rows[1].title == "Vraag Claude"
+}
+
+test "de zoektekst komt veilig in de link" {
+    assert target("https://a.nl/?q={query}", "één & twee/3") == "https://a.nl/?q=%C3%A9%C3%A9n%20%26%20twee%2F3"
+    assert target("https://github.com/search?q={query}", "") == "https://github.com"
+    assert target("https://a.nl/pad", "") == "https://a.nl/pad"
+}
+
+test "leest naam, zoekwoord en link" {
+    assert parse("Mijn Werk MW https://a.nl/{query}") == .Some(.Save { name: "Mijn Werk", word: "mw", url: "https://a.nl/{query}" })
+    assert parse("Linear linear://") is .None
+    assert parse("Linear linear://home") == .Some(.Save { name: "Linear", word: "linear", url: "linear://home" })
+    assert parse("https://a.nl") is .None && parse("gh github") is .None
+}
+
+test "dezelfde naam vervangt, hetzelfde zoekwoord mag niet" {
+    let s = redlight.State {}
+    assert add(mut s, "github", "hub", "https://github.com") && s.prefs.links.len() == 4 && s.prefs.links[1].id == "link-github"
+    assert !add(mut s, "Anders", "yt", "https://a.nl") && s.note.len() > 0
+    assert add(mut s, "Anders", "an", "https://a.nl") && s.prefs.links.len() == 5
+}

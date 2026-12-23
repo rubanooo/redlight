@@ -1,0 +1,176 @@
+/// Systeemopdrachten als plugin: vergrendelen, slaapstand, volume, prullenmand en apps afsluiten.
+namespace redlight.system
+
+pub struct Data {
+    /// De apps die openstonden toen de pagina openging.
+    pub apps: Vec<redlight.mac.Running> = []
+    /// Opdrachten die nog lopen.
+    pub jobs: Vec<redlight.media.Task> = []
+    /// Waarvoor al eenmaal bevestiging is gevraagd; telt alleen zolang `State.asked` waar is.
+    pub sure: Option<Act> = .None
+}
+
+@derive(Copy, Eq)
+pub enum Act {
+    Lock
+    /// Een vaste opdracht uit `JOBS`.
+    Job { ix: u64 }
+    Trash
+    QuitAll
+    Quit { pid: i32 }
+    Force { pid: i32 }
+}
+
+const PAGE: redlight.Page = .Plugin { id: .System }
+
+struct Job { id: str, nl: str, en: str, symbol: str, also: str, tool: str, args: str, stays: bool }
+
+const SCRIPT: str = "/usr/bin/osascript"
+
+/// Herstarten, uitzetten en uitloggen gaan via het eigen venster van macOS, dat om bevestiging vraagt.
+/// In `args` scheidt `|` de argumenten. Met `stays` blijft het paneel open, zodat je kunt herhalen.
+const JOBS: [Job; 11] = [
+    Job { id: "sleep", nl: "Slaapstand", en: "Sleep", symbol: "moon.zzz", also: "slapen|suspend", tool: "/usr/bin/pmset", args: "sleepnow", stays: false }
+    Job { id: "display-off", nl: "Beeldscherm uitzetten", en: "Turn Off Display", symbol: "display", also: "scherm uit|monitor", tool: "/usr/bin/pmset", args: "displaysleepnow", stays: false }
+    Job { id: "screen-saver", nl: "Schermbeveiliging starten", en: "Start Screen Saver", symbol: "sparkles.tv", also: "screensaver", tool: "/usr/bin/open", args: "-a|ScreenSaverEngine", stays: false }
+    Job { id: "restart", nl: "Mac herstarten", en: "Restart Mac", symbol: "arrow.clockwise", also: "herstarten|opnieuw opstarten|restart|reboot", tool: SCRIPT, args: "-e|tell application \"loginwindow\" to «event aevtrrst»", stays: false }
+    Job { id: "shut-down", nl: "Mac uitzetten", en: "Shut Down Mac", symbol: "power.circle", also: "uitzetten|afsluiten|shutdown|shut down", tool: SCRIPT, args: "-e|tell application \"loginwindow\" to «event aevtrsdn»", stays: false }
+    Job { id: "log-out", nl: "Uitloggen", en: "Log Out", symbol: "rectangle.portrait.and.arrow.right", also: "afmelden|logout|sign out", tool: SCRIPT, args: "-e|tell application \"loginwindow\" to «event aevtlogo»", stays: false }
+    Job { id: "dark-mode", nl: "Donkere modus wisselen", en: "Toggle Dark Mode", symbol: "circle.lefthalf.filled", also: "dark mode|lichte modus|light mode|weergave|appearance", tool: SCRIPT, args: "-e|tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode", stays: false }
+    Job { id: "mute", nl: "Geluid dempen of aanzetten", en: "Mute or Unmute", symbol: "speaker.slash", also: "dempen|mute|stil|volume", tool: SCRIPT, args: "-e|set volume output muted (not (output muted of (get volume settings)))", stays: true }
+    Job { id: "volume-up", nl: "Volume hoger", en: "Volume Up", symbol: "speaker.wave.3", also: "harder|louder|geluid|sound", tool: SCRIPT, args: "-e|set volume output volume ((output volume of (get volume settings)) + 10)", stays: true }
+    Job { id: "volume-down", nl: "Volume lager", en: "Volume Down", symbol: "speaker.wave.1", also: "zachter|softer|quieter|geluid|sound", tool: SCRIPT, args: "-e|set volume output volume ((output volume of (get volume settings)) - 10)", stays: true }
+    Job { id: "eject", nl: "Alle schijven uitwerpen", en: "Eject All Disks", symbol: "eject", also: "eject|usb|schijf", tool: SCRIPT, args: "-e|tell application \"Finder\"|-e|set found to every disk whose ejectable is true|-e|if found is not {} then eject found|-e|end tell", stays: false }
+]
+
+/// Zonder deze grens geeft een volle prullenmand na twee minuten ten onrechte een fout.
+const EMPTY: str = "-e|with timeout of 3600 seconds|-e|tell application \"Finder\"|-e|if (count items of trash) > 0 then empty trash|-e|end tell|-e|end timeout"
+
+fn act(a: Act) -> redlight.Act { .Plugin { act: .System { act: a } } }
+
+pub fn info() -> redlight.plugins.Info {
+    redlight.plugins.Info {
+        key: "system", symbol: "switch.2", name: redlight.lang.Name { nl: "Systeemopdrachten", en: "System Commands" }
+        about: redlight.lang.Name { nl: "vergrendelen, slaapstand, volume, apps afsluiten", en: "lock, sleep, volume, quit apps" }
+    }
+}
+
+fn entry(id: str, name: redlight.lang.Name, symbol: str, also: str, does: redlight.Act) -> redlight.keys.Command {
+    redlight.keys.Command {
+        id: id.clone(), title: name.nl.clone(), en: name.en.clone(), symbol: symbol.clone(), also: also.clone(), act: does.clone()
+        group: redlight.lang.Name { nl: "Sneltoetsen voor het systeem", en: "Shortcuts for the System" }
+    }
+}
+
+pub fn commands() -> Vec<redlight.keys.Command> {
+    let out: Vec<redlight.keys.Command> = [
+        entry("lock", redlight.lang.Name { nl: "Scherm vergrendelen", en: "Lock Screen" }, "lock", "vergrendel|lock|slot", act(.Lock))
+        entry("quit-app", redlight.lang.Name { nl: "App afsluiten", en: "Quit App" }, "xmark.app", "stoppen|quit|close|force quit|forceer", .Toggle { page: PAGE })
+    ]
+    for ix in 0..JOBS.len { let j = JOBS[ix]; out.push(entry(j.id, redlight.lang.Name { nl: j.nl.clone(), en: j.en.clone() }, j.symbol, j.also, act(.Job { ix }))) }
+    out
+}
+
+/// Wat niet terug te draaien is, krijgt bewust geen sneltoets.
+pub fn extras(l: redlight.lang.Lang) -> Vec<redlight.Row> {
+    [
+        redlight.command(l, "trash", redlight.lang.Name { nl: "Prullenmand legen", en: "Empty Trash" }, l.say("voorgoed verwijderen", "delete permanently"), act(.Trash))
+        redlight.command(l, "xmark.square", redlight.lang.Name { nl: "Alle apps afsluiten", en: "Quit All Apps" }, l.say("behalve Finder", "except Finder"), act(.QuitAll))
+    ]
+}
+
+pub fn opened(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc } { s.plugins.system.apps = redlight.mac.running() }
+
+pub fn rows(s: redlight.State) -> Vec<redlight.Row> {
+    let typed = std.text.lower(std.text.trim(s.text))
+    let out: Vec<redlight.Row> = []
+    for a in s.plugins.system.apps {
+        if !std.text.lower(a.name).contains(typed) { continue }
+        out.push(redlight.Row { icon: .File { path: a.path.clone() }, title: a.name.clone(), detail: "", kind: "App", act: act(.Quit { pid: a.pid }), key: "app ${a.pid}" })
+    }
+    out
+}
+
+pub fn face(s: redlight.State) -> redlight.Face {
+    redlight.Face { symbol: "xmark.app", hint: s.lang.say("Welke app afsluiten…", "Which app to quit…"), empty: s.lang.say("Geen open app gevonden", "No open app found") }
+}
+
+pub fn actions(s: redlight.State, chosen: Option<redlight.Act>) -> Vec<redlight.Action> {
+    let .Some(.Plugin { act: .System { act: .Quit { pid } } }) = chosen else { return [] }
+    [
+        redlight.Action { title: s.lang.say("Forceer", "Force Quit"), caps: ["⌘", "⌫"], key: .Backspace, mods: ui.Mods { cmd: true }, msg: .Run { act: act(.Force { pid }) } }
+        redlight.enter_action(s.lang.say("Afsluiten", "Quit"))
+    ]
+}
+
+/// Waar als de gebruiker `a` nu voor de tweede keer kiest; anders komt `ask` onderin te staan.
+fn sure(mut s: redlight.State, a: Act, ask: str) -> bool {
+    let yes = s.asked && s.plugins.system.sure == .Some(a)
+    s.asked = !yes
+    s.plugins.system.sure = if yes { .None } else { .Some(a) }
+    s.note = if yes { "" } else { ask.clone() }
+    yes
+}
+
+fn name_of(s: redlight.State, pid: i32) -> str {
+    for a in s.plugins.system.apps { if a.pid == pid { return a.name.clone() } }
+    ""
+}
+
+fn launch(mut s: redlight.State, tool: str, args: str) needs { redlight.mac.Cf, redlight.mac.Objc } {
+    let list: Vec<str> = [a.clone() for a in std.text.split(args, "|")]
+    s.plugins.system.jobs.push(redlight.media.launch(tool, list))
+}
+
+pub fn run(mut s: redlight.State, a: Act, mut cmds: ui.Cmds<redlight.Msg>) needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc, redlight.mac.Ax } {
+    match a {
+        .Lock => {
+            if !redlight.screen.permitted(true) { s.note = redlight.needs_access(s.lang); return }
+            redlight.hide(mut s)
+            cmds.after(std.time.millis(120), .PressLock)
+        }
+        .Job { ix } => {
+            if ix >= JOBS.len { return }
+            if !JOBS[ix].stays { redlight.hide(mut s) }
+            launch(mut s, JOBS[ix].tool, JOBS[ix].args)
+        }
+        .Trash => {
+            if !sure(mut s, a, s.lang.say("Druk nog een keer op ↩ om alles in de prullenmand voorgoed te verwijderen", "Press ↩ again to permanently delete everything in the Trash")) { return }
+            redlight.hide(mut s)
+            launch(mut s, SCRIPT, EMPTY)
+        }
+        .QuitAll => {
+            if !sure(mut s, a, s.lang.say("Druk nog een keer op ↩ om alle apps af te sluiten", "Press ↩ again to quit all apps")) { return }
+            redlight.hide(mut s)
+            for app in redlight.mac.running() { if app.id != "com.apple.finder" { redlight.mac.quit(app.pid, false) } }
+        }
+        .Quit { pid } => close(mut s, pid, false)
+        .Force { pid } => {
+            let name = name_of(s, pid)
+            if sure(mut s, a, s.lang.say("Druk nog een keer op ⌘⌫ om $name te forceren; wat niet bewaard is, ben je kwijt", "Press ⌘⌫ again to force quit $name; unsaved changes are lost")) { close(mut s, pid, true) }
+        }
+    }
+}
+
+fn close(mut s: redlight.State, pid: i32, force: bool) needs { redlight.mac.Cf, redlight.mac.Objc } {
+    let name = name_of(s, pid)
+    redlight.mac.quit(pid, force)
+    s.plugins.system.apps = [x.clone() for x in s.plugins.system.apps if x.pid != pid]
+    redlight.refresh(mut s)
+    s.note = s.lang.say("$name wordt afgesloten", "Quitting $name")
+}
+
+/// Ruimt op wat klaar is, en meldt het als macOS een opdracht weigerde.
+pub fn work(mut s: redlight.State, mut cmds: ui.Cmds<redlight.Msg>) needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc, std.sys.Fs, std.sys.Clock } {
+    let left: Vec<redlight.media.Task> = []
+    let failed = false
+    for t in s.plugins.system.jobs {
+        if !t.done() { left.push(t); continue }
+        if !t.worked() { failed = true }
+        t.forget()
+    }
+    s.plugins.system.jobs = left
+    if !failed { return }
+    if !s.visible { redlight.show(mut s, .Search, mut cmds) }
+    s.note = s.lang.say("Dat lukte niet. Controleer Privacy en beveiliging › Automatisering bij Systeeminstellingen", "That did not work. Check Privacy & Security › Automation in System Settings")
+}

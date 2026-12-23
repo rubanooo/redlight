@@ -1,0 +1,111 @@
+/// Voegt processen samen tot wat je herkent: een app met al zijn hulpjes is één regel.
+namespace redlight.activity
+
+/// Eén proces binnen een groep.
+pub struct Part { pub pid: i32, pub name: str, pub cpu: f64, pub memory: u64 }
+
+pub struct Group {
+    pub key: str
+    pub name: redlight.lang.Name
+    /// Een app om het pictogram van te tonen, of leeg.
+    pub app: str = ""
+    /// De echte naam van het proces als `name` een uitleg is, of het drukste onderdeel.
+    pub inner: str = ""
+    /// Deel van de hele Mac: 1 is alle kernen vol.
+    pub cpu: f64 = 0.0
+    pub memory: u64 = 0
+    pub parts: Vec<Part> = []
+    /// Of de gebruiker dit mag stoppen.
+    pub ours: bool = true
+}
+
+/// Wat bekende onderdelen van macOS doen.
+const KNOWN: [(str, str, str); 27] = [
+    ("WindowServer", "Beeld en vensters", "Display and Windows"), ("kernel_task", "Kern van macOS", "macOS Kernel"), ("com.apple.WebKit.WebContent", "Webpagina's (Safari en apps)", "Web Pages (Safari and Apps)")
+    ("com.apple.WebKit.GPU", "Webpagina's (Safari en apps)", "Web Pages (Safari and Apps)"), ("com.apple.WebKit.Networking", "Webpagina's (Safari en apps)", "Web Pages (Safari and Apps)"), ("mds", "Spotlight-index", "Spotlight Index")
+    ("mds_stores", "Spotlight-index", "Spotlight Index"), ("mdworker_shared", "Spotlight-index", "Spotlight Index"), ("mdworker", "Spotlight-index", "Spotlight Index")
+    ("corespotlightd", "Spotlight-index", "Spotlight Index"), ("spotlightknowledged", "Spotlight-index", "Spotlight Index"), ("backupd", "Time Machine", "Time Machine")
+    ("photoanalysisd", "Foto's herkennen", "Photo Analysis"), ("mediaanalysisd", "Foto's herkennen", "Photo Analysis"), ("photolibraryd", "Foto's herkennen", "Photo Analysis")
+    ("cloudd", "iCloud", "iCloud"), ("bird", "iCloud", "iCloud"), ("fileproviderd", "iCloud", "iCloud")
+    ("coreaudiod", "Geluid", "Audio"), ("bluetoothd", "Bluetooth", "Bluetooth"), ("softwareupdated", "Software-update", "Software Update")
+    ("syspolicyd", "Beveiligingscontrole", "Security Checks"), ("trustd", "Beveiligingscontrole", "Security Checks"), ("XprotectService", "Beveiligingscontrole", "Security Checks")
+    ("com.apple.Virtualization.VirtualMachine", "Virtuele machine", "Virtual Machine"), ("fseventsd", "Bestandswijzigingen", "File Changes"), ("logd", "Logboek", "System Log")
+]
+
+fn same(text: str) -> redlight.lang.Name { redlight.lang.Name { nl: text.clone(), en: text.clone() } }
+
+fn of_system(path: str) -> bool {
+    if path.starts_with("/System/Applications/") { return false }
+    for root in ["/System/", "/usr/libexec/", "/usr/sbin/", "/sbin/", "/Library/Apple/"] { if path.starts_with(root) { return true } }
+    false
+}
+
+/// De groep waar een proces met dit pad bij hoort, nog zonder cijfers.
+pub fn place(path: str) -> Group {
+    if path.contains("/CoreSimulator") || path.contains("/SimulatorKit.framework/") || path.contains(".simruntime/") { return Group { key: "simulator", name: redlight.lang.Name { nl: "iOS-simulators", en: "iOS Simulators" } } }
+    let name = redlight.spotlight.file_name(path)
+    // Een inlogshell heet "-zsh".
+    if name.len() > 1 && name.starts_with("-") { name = name[1..name.len()].clone() }
+    let system = of_system(path)
+    for k in KNOWN { if k.0 == name { return Group { key: "macos ${k.2}", name: redlight.lang.Name { nl: k.1.clone(), en: k.2.clone() }, inner: name.clone(), ours: false } } }
+    // De buitenste app telt: de hulpjes van Chrome zitten in Chrome.
+    let end: Option<u64> = try { .Some(path.find(".app/")? + 4) } catch { std.NotFound { .. } => .None }
+    if end is .Some(n) {
+        let app = path[0..n].clone()
+        if !system || app.ends_with("/Finder.app") { return Group { key: app.clone(), name: same(redlight.spotlight.without_app(redlight.spotlight.file_name(app))), app: app.clone(), ours: !system } }
+    }
+    if system { return Group { key: "macos", name: redlight.lang.Name { nl: "Overige onderdelen van macOS", en: "Other Parts of macOS" }, inner: name.clone(), ours: false } }
+    Group { key: "proces $name", name: same(name) }
+}
+
+/// Telt alles per groep op. `before` is de rekentijd bij de vorige meting, `passed` de tijd sindsdien
+/// maal het aantal kernen. Zonder vorige meting is de drukte nog onbekend, en dus nul.
+pub fn gather(list: Vec<Proc>, before: Map<i32, u64>, passed: f64) -> Vec<Group> {
+    let out: Vec<Group> = []
+    let at: Map<str, u64> = Map.new<str, u64>()
+    let top: Vec<f64> = []
+    for p in list {
+        let g = place(p.path)
+        let fresh = if before.len() == 0 { 0 } else {
+            let old = before.lookup(p.pid) ?? 0
+            // Een lager getal is een nieuw proces met een oud nummer.
+            if p.spent >= old { p.spent - old } else { p.spent }
+        }
+        let share = if passed > 0.0 { fresh.to_f64() / passed } else { 0.0 }
+        if share > 1.0 { share = 1.0 }
+        let ix = at.lookup(g.key) ?? out.len()
+        if ix == out.len() { at.insert(g.key.clone(), ix); top.push(-1.0); out.push(Group { inner: "", ..g.clone() }) }
+        out[ix].cpu += share
+        out[ix].memory += p.memory
+        out[ix].parts.push(Part { pid: p.pid, name: redlight.spotlight.file_name(p.path), cpu: share, memory: p.memory })
+        if !p.ours { out[ix].ours = false }
+        if g.inner.len() > 0 && share > top[ix] { top[ix] = share; out[ix].inner = g.inner.clone() }
+    }
+    out
+}
+
+/// Wat een los proces doet, uit de woorden waarmee het gestart is. Browsers en veel andere apps
+/// zeggen daarin wat voor hulpje het is; bij de rest zijn het de woorden zelf.
+pub fn purpose(l: redlight.lang.Lang, words: Vec<str>, home: str) -> str {
+    let kind: str = ""
+    for w in words {
+        if w.starts_with("--type=") { kind = w[7..w.len()].clone() }
+        // "network.mojom.NetworkService"
+        if w.starts_with("--utility-sub-type=") { let names = std.text.split(w, "."); return names[names.len() - 1].clone() }
+    }
+    if kind == "renderer" { return l.say("tabblad, venster of extensie", "tab, window or extension") }
+    if kind == "gpu-process" { return l.say("beeld", "graphics") }
+    if kind.len() > 0 { return kind }
+    let all = std.text.join(words, " ")
+    if home.len() > 0 { std.text.replace(all, "$home/", "~/") } else { all }
+}
+
+pub fn sort(mut list: Vec<Group>, by_memory: bool) {
+    std.slice.sort_by(mut list, |a: Group, b: Group| -> std.Ordering {
+        let (x, y) = if by_memory { (a.memory.to_f64(), b.memory.to_f64()) } else { (a.cpu, b.cpu) }
+        // Bij gelijke drukte telt het geheugen, en anders de naam; zo springen rustige apps niet heen en weer.
+        if x != y { return if x > y { .Less } else { .Greater } }
+        if a.memory != b.memory { return if a.memory > b.memory { .Less } else { .Greater } }
+        if a.key < b.key { .Less } else if a.key == b.key { .Equal } else { .Greater }
+    })
+}

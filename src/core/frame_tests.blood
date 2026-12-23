@@ -1,0 +1,47 @@
+namespace redlight.frame
+
+const SCREEN: redlight.mac.Rect = redlight.mac.Rect { x: 0.0, y: 80.0, w: 1800.0, h: 1000.0 }
+
+test "zonder verschuiving staat het paneel in het midden, iets hoger dan de helft" {
+    let (left, top) = place(0, 0, 760.0, SCREEN)
+    assert left == 520.0 && top == 80.0 + 309.0 + 502.0
+    assert shift(left, top, 760.0, SCREEN) == (0, 0)
+}
+
+test "de plek wordt onthouden en blijft binnen elk scherm" {
+    let (aside, above) = shift(100.0, 700.0, 760.0, SCREEN)
+    assert place(aside, above, 760.0, SCREEN) == (100.0, 700.0)
+    let small = redlight.mac.Rect { x: 0.0, y: 0.0, w: 1000.0, h: 600.0 }
+    let (left, top) = place(2000, 2000, 760.0, small)
+    assert left == 240.0 && top == 600.0
+}
+
+test "klikt vast op het midden, de gewone hoogte en de randen" {
+    let at = snap(512.0, 885.0, 760.0, 500.0, SCREEN)
+    assert at == Snap { left: 520.0, top: 891.0, x: 900.0, y: 891.0, on_x: true, on_y: true }
+    // Te ver weg: de lijnen staan er wel, maar het paneel zit los.
+    let loose = snap(400.0, 960.0, 760.0, 500.0, SCREEN)
+    assert loose.left == 400.0 && loose.top == 960.0 && !loose.on_x && !loose.on_y && loose.x == 900.0
+    let corner = snap(5.0, 1075.0, 760.0, 500.0, SCREEN)
+    assert corner.left == 12.0 && corner.top == 1068.0 && corner.on_x && corner.on_y
+    assert snap(1030.0, 960.0, 760.0, 500.0, SCREEN).left == 1028.0
+    // Midden van het paneel op het midden van het scherm.
+    assert snap(400.0, 835.0, 760.0, 500.0, SCREEN).top == 830.0
+}
+
+test "van maat veranderen laat de overkant staan" {
+    let d = Drag { grip: .Left, mouse: redlight.mac.Point { x: 0.0, y: 0.0 }, left: 520.0, top: 891.0, w: 760.0, h: 502.0 }
+    assert resize(d, -100.0, 50.0, 502.0, SCREEN) == (420.0, 860.0, 502.0)
+    // Tot de kleinste maat, en vlak bij de gewone maat klikt hij vast.
+    assert resize(d, 500.0, 0.0, 502.0, SCREEN) == (660.0, 620.0, 502.0)
+    assert resize(d, -8.0, 0.0, 502.0, SCREEN) == (520.0, 760.0, 502.0)
+    let low = Drag { grip: .BottomRight, ..d }
+    assert resize(low, 40.0, 60.0, 502.0, SCREEN) == (520.0, 800.0, 562.0)
+    assert resize(low, 0.0, 2000.0, 502.0, SCREEN).2 == 891.0 - 80.0 - MARGIN
+}
+
+test "herkent randen en hoeken" {
+    assert edge(3.0, 200.0, 760.0, 500.0) is .Left && edge(757.0, 200.0, 760.0, 500.0) is .Right
+    assert edge(300.0, 497.0, 760.0, 500.0) is .Bottom && edge(750.0, 497.0, 760.0, 500.0) is .BottomRight
+    assert edge(3.0, 490.0, 760.0, 500.0) is .BottomLeft && edge(300.0, 2.0, 760.0, 500.0) is .Nothing
+}

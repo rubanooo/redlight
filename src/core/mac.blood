@@ -26,6 +26,7 @@ pub extern service Cf {
     fn equal(a: Ref, b: Ref) -> u8 = "CFEqual";
     fn languages() -> Option<Ref> = "CFLocaleCopyPreferredLanguages";
     fn date_seconds(d: Ref) -> f64 = "CFDateGetAbsoluteTime";
+    fn data_create(alloc: Option<Ref>, bytes: [u8]) -> Ref = "CFDataCreate";
     fn data_length(d: Ref) -> i64 = "CFDataGetLength";
     fn data_get(d: Ref, from: i64, count: i64, @ptr mut out: [u8]) = "CFDataGetBytes";
     fn array_count(a: Ref) -> i64 = "CFArrayGetCount";
@@ -67,6 +68,10 @@ pub extern service Cg {
     fn provider(image: Ref) -> Ref = "CGImageGetDataProvider";
     fn copy_data(provider: Ref) -> Option<Ref> = "CGDataProviderCopyData";
     fn rgb() -> Ref = "CGColorSpaceCreateDeviceRGB";
+    fn color(r: f64, g: f64, b: f64, a: f64) -> Ref = "CGColorCreateSRGB";
+    fn path() -> Ref = "CGPathCreateMutable";
+    fn path_from(path: Ref, transform: u64, x: f64, y: f64) = "CGPathMoveToPoint";
+    fn path_to(path: Ref, transform: u64, x: f64, y: f64) = "CGPathAddLineToPoint";
     /// Met `memory` 0 beheert macOS het geheugen zelf.
     fn canvas(memory: u64, w: u64, h: u64, bits: u64, stride: u64, space: Ref, info: u32) -> Option<Ref> = "CGBitmapContextCreate";
     /// De rechthoek als losse getallen: Blood 0.0.19 geeft een struct van vier f64 verkeerd door.
@@ -78,6 +83,14 @@ pub extern service Cg {
 pub extern service Libc {
     /// `path` eindigt op een nulbyte.
     fn lstat(@ptr path: [u8], @ptr mut out: [i64]) -> i32 = "lstat";
+    fn rusage(pid: i32, flavor: i32, @ptr mut out: [u64]) -> i32 = "proc_pid_rusage";
+    fn host() -> u32 = "mach_host_self";
+    fn host_info(host: u32, flavor: i32, @ptr mut out: [u32], mut count: u32) -> i32 = "host_statistics64";
+    fn timebase(@ptr mut out: [u32]) -> i32 = "mach_timebase_info";
+    /// `name` eindigt op een nulbyte; `new` is 0, want we lezen alleen.
+    fn sysctl_named(@ptr name: [u8], @ptr mut out: [u64], mut len: u64, new: u64, new_len: u64) -> i32 = "sysctlbyname";
+    fn sysctl(@ptr name: [i32], parts: u32, @ptr mut out: [u8], mut len: u64, new: u64, new_len: u64) -> i32 = "sysctl";
+    fn kill(pid: i32, signal: i32) -> i32 = "kill";
 }
 
 pub extern service Keys {
@@ -114,7 +127,35 @@ pub extern service Objc {
     @objc("setAlphaValue:") fn set_alpha(window: Ref, alpha: f64);
     @objc("orderOut:") fn order_out(window: Ref, sender: Option<Ref>);
     @objc("orderFrontRegardless") fn order_front(window: Ref);
+    @objc("contentView") fn content(window: Ref) -> Option<Ref>;
+    @objc("layer") fn layer(view: Ref) -> Option<Ref>;
+    @objc_class("NSWindow") fn window_class() -> Ref;
+    /// De rechthoek als losse getallen, zie `Cg.draw`.
+    /// `name` eindigt op een nulbyte.
+    fn selector(@ptr name: [u8]) -> Ref = "sel_registerName";
+    fn init_window(o: Ref, selector: Ref, x: f64, y: f64, w: f64, h: f64, style: u64, backing: u64, later: u8) -> Ref = "objc_msgSend";
+    @objc("setOpaque:") fn set_opaque(window: Ref, on: bool);
+    @objc("setBackgroundColor:") fn set_background(window: Ref, color: Ref);
+    @objc_class("NSColor") fn color_class() -> Ref;
+    @objc("clearColor") fn clear_color(c: Ref) -> Ref;
+    @objc("setIgnoresMouseEvents:") fn ignore_mouse(window: Ref, on: bool);
+    @objc("ignoresMouseEvents") fn ignores_mouse(window: Ref) -> u8;
+    @objc("setLevel:") fn set_level(window: Ref, level: i64);
+    @objc("setCollectionBehavior:") fn set_spaces(window: Ref, how: u64);
+    @objc("setWantsLayer:") fn wants_layer(view: Ref, on: bool);
+    @objc("addSublayer:") fn add_layer(layer: Ref, sub: Ref);
+    @objc_class("CAEmitterLayer") fn emitter_class() -> Ref;
+    @objc_class("CAEmitterCell") fn cell_class() -> Ref;
+    fn emit_from(emitter: Ref, selector: Ref, x: f64, y: f64) = "objc_msgSend";
+    @objc("setEmitterCells:") fn set_cells(emitter: Ref, cells: Ref);
+    @objc("CGImage") fn rep_image(rep: Ref) -> Option<Ref>;
+    fn media_time() -> f64 = "CACurrentMediaTime";
+    @objc("setValue:forKeyPath:") fn set_path(o: Ref, value: Ref, path: Ref);
     @objc("makeKeyWindow") fn make_key(window: Ref);
+    @objc_class("CAShapeLayer") fn shape_class() -> Ref;
+    @objc("setPath:") fn set_outline(layer: Ref, path: Ref);
+    @objc("path") fn outline(layer: Ref) -> Option<Ref>;
+    @objc("setStrokeColor:") fn set_stroke(layer: Ref, color: Ref);
     @objc("setAnimationBehavior:") fn set_animation(window: Ref, kind: i64);
 
     @objc_class("NSFileManager") fn file_manager_class() -> Ref;
@@ -141,6 +182,9 @@ pub extern service Objc {
     @objc("numberWithBool:") fn number_bool(c: Ref, v: bool) -> Ref;
     @objc_class("NSDictionary") fn dictionary_class() -> Ref;
     @objc("dictionaryWithObject:forKey:") fn dictionary(c: Ref, value: Ref, key: Ref) -> Ref;
+    @objc("dictionaryWithContentsOfFile:") fn dictionary_from(c: Ref, path: Ref) -> Option<Ref>;
+    @objc("objectForKey:") fn lookup(d: Ref, key: Ref) -> Option<Ref>;
+    @objc("numberWithDouble:") fn number_real(c: Ref, v: f64) -> Ref;
     @objc("numberWithLongLong:") fn number_int(c: Ref, v: i64) -> Ref;
     @objc_class("NSMutableDictionary") fn mutable_dictionary_class() -> Ref;
     @objc("dictionary") fn new_dictionary(c: Ref) -> Ref;
@@ -182,6 +226,9 @@ pub extern service Objc {
 
     @objc("runningApplications") fn running_apps(ws: Ref) -> Ref;
     @objc("activationPolicy") fn policy(app: Ref) -> i64;
+    @objc("bundleURL") fn bundle_url(app: Ref) -> Option<Ref>;
+    @objc("path") fn url_path(url: Ref) -> Option<Ref>;
+    @objc("forceTerminate") fn force_quit(app: Ref) -> u8;
     @objc("bundleIdentifier") fn bundle_id(app: Ref) -> Option<Ref>;
 
     @objc_class("NSArray") fn array_class() -> Ref;
@@ -204,6 +251,54 @@ pub fn string_text(maybe: Option<Ref>) -> Option<str> needs { Cf } {
     while buf[n] != 0 { n += 1 }
     buf.truncate(n)
     try { .Some(std.text.from_utf8(buf)?) } catch { std.Malformed { .. } => .None }
+}
+
+/// Hoe macOS elke emoji in taal `lang` noemt, zoals "duim omhoog"; leeg als macOS het niet weet.
+/// Dit bestand is niet officieel gedocumenteerd: verdwijnt het, dan werkt alleen zoeken op eigen woorden nog.
+pub fn emoji_names(lang: str, list: Vec<str>) -> Vec<str> needs { Cf, Objc } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let path = string_create("/System/Library/PrivateFrameworks/CoreEmoji.framework/Resources/$lang.lproj/AppleName.strings")
+    defer Cf.release(path)
+    let names = Objc.dictionary_from(Objc.dictionary_class(), path)
+    [emoji_name(names, x) for x in list]
+}
+
+fn emoji_name(names: Option<Ref>, emoji: str) -> str needs { Cf, Objc } {
+    let .Some(d) = names else { return "" }
+    let key = string_create(emoji)
+    defer Cf.release(key)
+    string_text(Objc.lookup(d, key)) ?? ""
+}
+
+/// Een gewone app die openstaat.
+pub struct Running { pub pid: i32, pub id: str, pub name: str, pub path: str }
+
+/// Alle apps met een plek in het Dock, in de volgorde waarin ze geopend zijn.
+pub fn running() -> Vec<Running> needs { Cf, Objc } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let out: Vec<Running> = []
+    let list = Objc.running_apps(Objc.shared_workspace(Objc.workspace_class()))
+    for i in 0..Cf.array_count(list) {
+        let app = Cf.array_at(list, i)
+        if Objc.policy(app) != 0 { continue }
+        let path = if Objc.bundle_url(app) is .Some(url) { string_text(Objc.url_path(url)) ?? "" } else { "" }
+        out.push(Running { pid: Objc.pid(app), id: string_text(Objc.bundle_id(app)) ?? "", name: string_text(Objc.localized_name(app)) ?? "", path })
+    }
+    out
+}
+
+/// Vraagt een app te stoppen; hij mag dan nog vragen om te bewaren. Met `force` stopt hij meteen.
+pub fn quit(pid: i32, force: bool) needs { Cf, Objc } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let list = Objc.running_apps(Objc.shared_workspace(Objc.workspace_class()))
+    for i in 0..Cf.array_count(list) {
+        let app = Cf.array_at(list, i)
+        if Objc.pid(app) != pid { continue }
+        if force { let _ = Objc.force_quit(app) } else { Objc.terminate(app) }
+    }
 }
 
 /// Waar het programma zelf staat.
@@ -316,12 +411,31 @@ pub fn plain_windows() needs { Cf, Objc } {
     for i in 0..Cf.array_count(list) { Objc.set_animation(Cf.array_at(list, i), 2) }
 }
 
-/// Hoe doorzichtig het paneel is.
-pub fn window_alpha(alpha: f64) needs { Cf, Objc } {
+fn set_number(o: Ref, path: str, value: f64) needs { Cf, Objc } {
+    let key = string_create(path)
+    defer Cf.release(key)
+    Objc.set_path(o, Objc.number_real(Objc.number_class(), value), key)
+}
+
+/// Hoe doorzichtig het paneel is, en hoe groot de inhoud getekend wordt: `scale` 1 is op ware grootte.
+/// De maat van het venster blijft gelijk. Die veranderen kost macOS elk beeld nieuw glas en een nieuw tekenvlak.
+/// `w` en `h` zijn de maat van het venster; de inhoud blijft midden bovenin hangen.
+pub fn window_pose(alpha: f64, scale: f64, w: f64, h: f64) needs { Cf, Objc } {
     let pool = Objc.pool_push()
     defer Objc.pool_pop(pool)
     let list = Objc.app_windows(Objc.shared_application(Objc.application_class()))
-    for i in 0..Cf.array_count(list) { Objc.set_alpha(Cf.array_at(list, i), alpha) }
+    for i in 0..Cf.array_count(list) {
+        let window = Cf.array_at(list, i)
+        if Objc.ignores_mouse(window) != 0 { continue } // Confetti.
+        Objc.set_alpha(window, alpha)
+        let .Some(view) = Objc.content(window) else { continue }
+        let .Some(layer) = Objc.layer(view) else { continue }
+        set_number(layer, "transform.scale.x", scale)
+        set_number(layer, "transform.scale.y", scale)
+        // Een laag schaalt vanuit de hoek linksonder.
+        set_number(layer, "transform.translation.x", w * (1.0 - scale) / 2.0)
+        set_number(layer, "transform.translation.y", h * (1.0 - scale))
+    }
 }
 
 /// Geeft het paneel de toetsen, of geeft ze terug aan de vorige app terwijl het zichtbaar blijft.
@@ -331,8 +445,163 @@ pub fn window_focus(take: bool) needs { Cf, Objc } {
     let list = Objc.app_windows(Objc.shared_application(Objc.application_class()))
     for i in 0..Cf.array_count(list) {
         let window = Cf.array_at(list, i)
+        if Objc.ignores_mouse(window) != 0 { continue } // Confetti.
         if take { Objc.make_key(window) } else { Objc.order_out(window, .None); Objc.order_front(window) }
     }
+}
+
+/// Een doorzichtig venster vol confetti, met een kanon links- en rechtsonder.
+@derive(Copy, Eq)
+pub struct Party { priv window: Ref, priv left: Ref, priv right: Ref }
+
+/// Schiet confetti over `on`, in punten vanaf linksonder. Sluit af met `party_over`.
+pub fn party(on: Rect) -> Party needs { Cf, Objc } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    // Zonder rand, met een eigen tekenvlak.
+    let window = Objc.init_window(Objc.alloc(Objc.window_class()), Objc.selector(b"initWithContentRect:styleMask:backing:defer:\0"), on.x, on.y, on.w, on.h, 0, 2, 0)
+    Objc.set_opaque(window, false)
+    Objc.set_background(window, Objc.clear_color(Objc.color_class()))
+    Objc.ignore_mouse(window, true)
+    Objc.set_animation(window, 2)
+    // Boven de menubalk, op elke Space en ook over apps op volledig scherm.
+    Objc.set_level(window, 25)
+    Objc.set_spaces(window, 1 | 16 | 256)
+    let out = Party { window, left: cannon(0.0, on.h, 1.13), right: cannon(on.w, on.h, 2.01) }
+    if Objc.content(window) is .Some(view) {
+        Objc.wants_layer(view, true)
+        if Objc.layer(view) is .Some(layer) { Objc.add_layer(layer, out.left); Objc.add_layer(layer, out.right) }
+    }
+    Objc.order_front(window)
+    out
+}
+
+/// Er komt geen confetti meer bij; wat in de lucht hangt valt gewoon.
+pub fn party_calm(p: Party) needs { Cf, Objc } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    set_number(p.left, "birthRate", 0.0)
+    set_number(p.right, "birthRate", 0.0)
+}
+
+pub fn party_over(p: Party) needs { Cf, Objc } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    Objc.order_out(p.window, .None)
+    Cf.release(p.left)
+    Cf.release(p.right)
+    Cf.release(p.window)
+}
+
+/// Twee stippellijnen over het scherm, die laten zien waar het paneel op vastklikt.
+@derive(Copy, Eq)
+pub struct Guides { pub on: Rect, priv window: Ref, priv down: Ref, priv across: Ref }
+
+pub fn guides(on: Rect) -> Guides needs { Cf, Cg, Objc } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let window = Objc.init_window(Objc.alloc(Objc.window_class()), Objc.selector(b"initWithContentRect:styleMask:backing:defer:\0"), on.x, on.y, on.w, on.h, 0, 2, 0)
+    Objc.set_opaque(window, false)
+    Objc.set_background(window, Objc.clear_color(Objc.color_class()))
+    Objc.ignore_mouse(window, true)
+    Objc.set_animation(window, 2)
+    // Boven gewone vensters, onder het paneel zelf; dat staat op 3.
+    Objc.set_level(window, 2)
+    Objc.set_spaces(window, 1 | 16 | 256)
+    let out = Guides { on, window, down: dashes(), across: dashes() }
+    if Objc.content(window) is .Some(view) {
+        Objc.wants_layer(view, true)
+        if Objc.layer(view) is .Some(layer) { Objc.add_layer(layer, out.down); Objc.add_layer(layer, out.across) }
+    }
+    Objc.order_front(window)
+    out
+}
+
+fn dashes() -> Ref needs { Cf, Objc } {
+    let line = Objc.init(Objc.alloc(Objc.shape_class()))
+    set_number(line, "lineWidth", 1.5)
+    let pattern = Objc.new_array(Objc.mutable_array_class())
+    Objc.append(pattern, Objc.number_real(Objc.number_class(), 6.0))
+    Objc.append(pattern, Objc.number_real(Objc.number_class(), 6.0))
+    let key = string_create("lineDashPattern")
+    defer Cf.release(key)
+    Objc.set_path(line, pattern, key)
+    line
+}
+
+/// Zet de lijnen op hun plek op het scherm. Zit het paneel erop vast, dan licht de lijn rood op.
+pub fn guide(g: Guides, down: (f64, bool), across: (f64, bool)) needs { Cf, Cg, Objc } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let (dx, dy) = (down.0 - g.on.x, across.0 - g.on.y)
+    trace(g.down, (dx, 0.0), (dx, g.on.h), down.1)
+    trace(g.across, (0.0, dy), (g.on.w, dy), across.1)
+}
+
+fn trace(line: Ref, from: (f64, f64), to: (f64, f64), lit: bool) needs { Cf, Cg, Objc } {
+    let path = Cg.path()
+    defer Cf.release(path)
+    Cg.path_from(path, 0, from.0, from.1)
+    Cg.path_to(path, 0, to.0, to.1)
+    Objc.set_outline(line, path)
+    let ink = if lit { Cg.color(1.0, 0.27, 0.23, 1.0) } else { Cg.color(1.0, 1.0, 1.0, 0.35) }
+    defer Cf.release(ink)
+    Objc.set_stroke(line, ink)
+}
+
+pub fn guides_over(g: Guides) needs { Cf, Objc } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    Objc.order_out(g.window, .None)
+    Cf.release(g.down)
+    Cf.release(g.across)
+    Cf.release(g.window)
+}
+
+/// Een kanon onderaan op `x` dat onder hoek `aim` (in radialen) schiet, ongeveer tot bovenin een scherm van `h` hoog.
+fn cannon(x: f64, h: f64, aim: f64) -> Ref needs { Cf, Objc } {
+    let cells = Objc.new_array(Objc.mutable_array_class())
+    let colors: [(u8, u8, u8); 6] = [(255, 69, 58), (255, 159, 10), (255, 214, 10), (48, 209, 88), (10, 132, 255), (191, 90, 242)]
+    for c in colors {
+        add_flakes(cells, bitmap(24, 12, c), h, aim)
+        add_flakes(cells, bitmap(16, 16, c), h, aim)
+    }
+    let emitter = Objc.init(Objc.alloc(Objc.emitter_class()))
+    // Zonder begintijd doet macOS alsof het kanon al een tijd schiet.
+    set_number(emitter, "beginTime", Objc.media_time())
+    Objc.emit_from(emitter, Objc.selector(b"setEmitterPosition:\0"), x, 0.0)
+    Objc.set_cells(emitter, cells)
+    emitter
+}
+
+/// Voegt snippers met plaatje `picture` toe aan `cells`.
+fn add_flakes(cells: Ref, picture: Vec<u8>, h: f64, aim: f64) needs { Cf, Objc } {
+    let data = Cf.data_create(.None, picture)
+    defer Cf.release(data)
+    let .Some(rep) = Objc.bitmap_from(Objc.bitmap_class(), data) else { return }
+    let .Some(image) = Objc.rep_image(rep) else { return }
+    let cell = Objc.init(Objc.alloc(Objc.cell_class()))
+    defer Cf.release(cell)
+    let key = string_create("contents")
+    defer Cf.release(key)
+    Objc.set_path(cell, image, key)
+    let looks: [(str, f64); 12] = [
+        ("contentsScale", 2.0), ("birthRate", 130.0), ("lifetime", 4.5), ("velocity", h * 1.2), ("velocityRange", h * 0.6), ("emissionLongitude", aim)
+        ("emissionRange", 0.6), ("yAcceleration", h * -0.9), ("spinRange", 12.0), ("scale", 0.9), ("scaleRange", 0.35), ("alphaSpeed", -0.12)
+    ]
+    for l in looks { set_number(cell, l.0, l.1) }
+    Objc.append(cells, cell)
+}
+
+/// Een egaal gekleurde BMP. `w` is een veelvoud van vier.
+fn bitmap(w: u64, h: u64, color: (u8, u8, u8)) -> Vec<u8> {
+    let out: Vec<u8> = [66, 77]
+    let size = w * h * 3
+    for n in [54 + size, 0, 54, 40, w, h, 1 | 24 << 16, 0, size, 0, 0, 0, 0] {
+        for shift in [0u64, 8, 16, 24] { out.push((n >> shift & 255).to_u8()) }
+    }
+    for _ in 0..w * h { out.push(color.2); out.push(color.1); out.push(color.0) }
+    out
 }
 
 /// Of de gebruiker in macOS om minder beweging heeft gevraagd.

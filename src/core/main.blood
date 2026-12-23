@@ -41,7 +41,7 @@ fn start() -> u8 needs { ui.WindowHost, mac.Cf, mac.Cg, mac.Md, mac.Objc, mac.Ax
     let dir = data_dir(home)
     // Lukt dit niet, dan meldt het paneel dat zodra er iets te bewaren is.
     let _ = disk.folder(dir)
-    let s = State { lang: lang.system(), prefs: settings.load(dir), usage: usage.load(dir), home: move home }
+    let s = State { lang: lang.system(), prefs: settings.load(dir), usage: usage.load(dir, USAGE), home: move home }
     preview.sweep(dir)
     plugins.load(mut s)
     load_apps(mut s)
@@ -54,16 +54,26 @@ fn start() -> u8 needs { ui.WindowHost, mac.Cf, mac.Cg, mac.Md, mac.Objc, mac.Ax
     r.set_idle_wait_ms(WATCH)
     let watched: u64 = 0
     let ready = false
-    let alpha: f32 = 1.0
+    let over: frame.Grip = .Nothing
+    let pose: (f32, f32, f32) = (1.0, 1.0, 0.0)
     while r.next(
         mut s,
         |s: State, mut sh| { shell(s, mut sh) },
         |_id, s: State, mut v| { view(s, mut v) },
         |mut s: State, move msg, mut cmds| { update(mut s, move msg, mut cmds) },
     ) {
-        if ready && s.alpha() != alpha {
-            alpha = s.alpha()
-            mac.window_alpha(alpha.to_f64())
+        let (_, _, w, h) = s.place()
+        // Op ware grootte doet de hoogte er niet toe.
+        let now = (s.alpha(), s.scale(), if s.scale() == 1.0 { 0.0 } else { h })
+        if ready && now != pose {
+            pose = now
+            mac.window_pose(pose.0.to_f64(), pose.1.to_f64(), w.to_f64(), h.to_f64())
+        }
+        if ready && s.over != over {
+            over = s.over
+            // macOS heeft hier geen schuine pijl; bij een hoek wijst hij opzij.
+            let shape: ui.PointerCursor = if over is .Bottom { .ResizeNS } else if over.sizes() { .ResizeEW } else { .Default }
+            let _ = r.with_window(WINDOW) { mut w => let _ = w.set_cursor(shape) }
         }
         if ready && !(s.focus is .Fine) {
             if s.on_screen() { mac.window_focus(s.focus is .Take) }

@@ -17,8 +17,18 @@ pub struct Settings {
     /// Punten tussen vensters onderling en tot de rand van het scherm. Altijd even, zie `windows.target`.
     pub gap: u64 = 0
     pub layouts: Vec<redlight.layouts.Layout> = []
+    pub links: Vec<redlight.links.Link> = redlight.links.defaults()
     /// Welk model van Claude antwoordt, zie `claude.MODELS`.
     pub model: str = "sonnet"
+    /// De huidskleur van emoji, zie `emoji.tint`.
+    pub skin: u64 = 0
+    /// Hoeveel het paneel naast en boven zijn gewone plek staat, zie `frame.place`.
+    pub aside: i64 = 0
+    pub above: i64 = 0
+    /// Hoe breed en hoe hoog het paneel hooguit wordt; de laatste is met grafieken.
+    pub wide: u64 = 760
+    pub tall: u64 = 502
+    pub tall_charts: u64 = 732
     /// De plugins die uit staan, zie `plugins.Info`.
     pub off: Vec<str> = []
 }

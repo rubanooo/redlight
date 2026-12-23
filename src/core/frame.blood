@@ -1,0 +1,107 @@
+/// Waar het paneel staat en hoe groot het is: slepen, vastklikken en onthouden. Alles in punten, vanaf
+/// linksonder; `top` is de bovenkant, want die blijft staan als het paneel groeit of krimpt.
+namespace redlight.frame
+
+const MIN_WIDTH: f32 = 620.0
+const MAX_WIDTH: f32 = 1200.0
+/// Hier passen de rekenkaart en een regel nog in.
+pub const MIN_HEIGHT: f32 = 400.0
+/// Zoveel ruimte blijft er tot de rand van het scherm.
+pub const MARGIN: f32 = 12.0
+/// Binnen deze afstand klikt het paneel vast.
+const PULL: f32 = 12.0
+
+/// Wat je met de muis vasthoudt.
+@derive(Copy, Eq, Show)
+pub enum Grip { Nothing, Whole, Left, Right, Bottom, BottomLeft, BottomRight }
+
+/// Eén sleepbeweging: waar de muis en het paneel begonnen.
+@derive(Copy)
+pub struct Drag { pub grip: Grip, pub mouse: redlight.mac.Point, pub left: f32, pub top: f32, pub w: f32, pub h: f32, pub moved: bool = false }
+
+/// De plek na het vastklikken, met de twee stippellijnen. `on_x` en `on_y` zeggen of het paneel erop zit.
+@derive(Copy, Eq, Show)
+pub struct Snap { pub left: f32, pub top: f32, pub x: f32, pub y: f32, pub on_x: bool, pub on_y: bool }
+
+pub fn Grip.sizes(g: Grip) -> bool { !(g is .Nothing) && !(g is .Whole) }
+pub fn Grip.lower(g: Grip) -> bool { g is .Bottom || g is .BottomLeft || g is .BottomRight }
+
+/// De randen van een paneel van `w` bij `h`, met `y` vanaf de bovenkant.
+pub fn edge(x: f32, y: f32, w: f32, h: f32) -> Grip {
+    let near: f32 = 7.0
+    // Bij een hoek mag je er wat verder naast zitten.
+    let corner: f32 = 18.0
+    if (y > h - near && x < corner) || (x < near && y > h - corner) { return .BottomLeft }
+    if (y > h - near && x > w - corner) || (x > w - near && y > h - corner) { return .BottomRight }
+    if y > h - near { return .Bottom }
+    if x < near { return .Left }
+    if x > w - near { return .Right }
+    .Nothing
+}
+
+/// De standaardhoogte van de bovenkant: iets boven het midden.
+fn usual_top(on: redlight.mac.Rect) -> f32 { std.f32.round((on.y + (on.h - redlight.HEIGHT.to_f64()) * 0.62).to_f32()) + redlight.HEIGHT }
+
+/// Houdt het paneel binnen het scherm, met onder de bovenkant genoeg ruimte voor een lijst.
+fn inside(left: f32, top: f32, w: f32, on: redlight.mac.Rect) -> (f32, f32) {
+    let (x, y) = (on.x.to_f32(), on.y.to_f32())
+    let (right, high) = (x + on.w.to_f32() - w, y + on.h.to_f32())
+    let low = y + MIN_HEIGHT + MARGIN
+    (if left > right { right } else if left < x { x } else { left }, if top > high { high } else if top < low { low } else { top })
+}
+
+/// Waar het paneel opengaat, met de verschuiving die de gebruiker koos.
+pub fn place(aside: i64, above: i64, w: f32, on: redlight.mac.Rect) -> (f32, f32) {
+    let left = std.f32.round((on.x + on.w / 2.0).to_f32() + aside.to_f32() - w / 2.0)
+    inside(left, usual_top(on) + above.to_f32(), w, on)
+}
+
+/// De verschuiving die bij een plek hoort, zie `place`.
+pub fn shift(left: f32, top: f32, w: f32, on: redlight.mac.Rect) -> (i64, i64) {
+    (std.f32.round(left + w / 2.0 - (on.x + on.w / 2.0).to_f32()).to_i64(), std.f32.round(top - usual_top(on)).to_i64())
+}
+
+fn close(a: f32, b: f32) -> bool { std.f32.abs(a - b) <= PULL }
+
+/// Laat het paneel vastklikken op het midden, de gewone hoogte en de randen van het scherm.
+pub fn snap(left: f32, top: f32, w: f32, h: f32, on: redlight.mac.Rect) -> Snap {
+    let (l, t) = inside(std.f32.round(left), std.f32.round(top), w, on)
+    let (x0, y0) = (on.x.to_f32(), on.y.to_f32())
+    let (x1, y1) = (x0 + on.w.to_f32(), y0 + on.h.to_f32())
+    let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0)
+    let usual = usual_top(on)
+    let out = Snap { left: l, top: t, x: cx, y: usual, on_x: true, on_y: true }
+    if close(l + w / 2.0, cx) { out.left = std.f32.round(cx - w / 2.0) }
+    else if close(l, x0 + MARGIN) { out.left = x0 + MARGIN; out.x = out.left }
+    else if close(l + w, x1 - MARGIN) { out.left = x1 - MARGIN - w; out.x = x1 - MARGIN }
+    else { out.on_x = false }
+    if close(t, usual) { out.top = usual }
+    else if close(t - h / 2.0, cy) { out.top = std.f32.round(cy + h / 2.0); out.y = cy }
+    else if close(t, y1 - MARGIN) { out.top = y1 - MARGIN; out.y = out.top }
+    else if close(t - h, y0 + MARGIN) { out.top = y0 + MARGIN + h; out.y = y0 + MARGIN }
+    else { out.on_y = false }
+    out
+}
+
+fn hold(x: f32, low: f32, high: f32, usual: f32) -> f32 {
+    let v = std.f32.round(if close(x, usual) { usual } else { x })
+    if v > high { high } else if v < low { low } else { v }
+}
+
+/// De nieuwe linkerkant, breedte en hoogte als de muis `dx` naar rechts en `dy` omlaag ging. De overkant
+/// blijft staan, en de standaardmaat trekt aan.
+pub fn resize(d: Drag, dx: f32, dy: f32, usual_h: f32, on: redlight.mac.Rect) -> (f32, f32, f32) {
+    let (left, w, h) = (d.left, d.w, d.h)
+    let (x0, x1) = (on.x.to_f32(), (on.x + on.w).to_f32())
+    if d.grip is .Right || d.grip is .BottomRight {
+        let room = x1 - d.left
+        w = hold(d.w + dx, MIN_WIDTH, if room < MAX_WIDTH { room } else { MAX_WIDTH }, redlight.WIDTH)
+    }
+    if d.grip is .Left || d.grip is .BottomLeft {
+        let room = d.left + d.w - x0
+        w = hold(d.w - dx, MIN_WIDTH, if room < MAX_WIDTH { room } else { MAX_WIDTH }, redlight.WIDTH)
+        left = d.left + d.w - w
+    }
+    if d.grip.lower() { h = hold(d.h + dy, MIN_HEIGHT, d.top - on.y.to_f32() - MARGIN, usual_h) }
+    (left, w, h)
+}

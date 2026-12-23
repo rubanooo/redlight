@@ -14,11 +14,14 @@ pub const FOOTER_HEIGHT: f32 = 52.0
 const CHROME: f32 = BAR_HEIGHT + FOOTER_HEIGHT
 /// Zo breed is het voorbeeld naast de lijst.
 pub const PREVIEW_WIDTH: f32 = 306.0
+/// Een rij tegels, op pagina's met een raster.
+pub const TILE_HEIGHT: f32 = 62.0
+pub const USAGE: str = "usage.json"
 const DAY: i64 = 86_400
-/// Zoveel regels passen er in de lijst.
-pub const ROWS: u64 = 8
-/// Zoveel passen er onder de rekenkaart.
-const ROWS_UNDER_CARD: u64 = 3
+/// Zo hoog is de strook met grafieken, precies drie regels.
+pub const CHARTS_HEIGHT: f32 = 3.0 * ROW_HEIGHT
+/// Met grafieken is het paneel vijf regels hoger, als het scherm die ruimte heeft.
+pub const TALL_CHARTS: f32 = HEIGHT + 5.0 * ROW_HEIGHT
 
 pub enum Msg {
     /// Een sneltoets of vaste knop; werkt ook als het paneel dicht is.
@@ -28,6 +31,8 @@ pub enum Msg {
     Focused { on: bool }
     Typed { text: str }
     Move { by: i64 }
+    /// Naar de tegel ernaast.
+    Step { by: i64 }
     /// `precise` is een trackpad: de lijst volgt dan je vingers. Een muiswiel geeft stappen.
     Wheel { dy: f32, precise: bool }
     /// Laat de lijst een stap verder glijden.
@@ -52,13 +57,24 @@ pub enum Msg {
     Grow
     /// Het plaatje van het voorbeeld staat in het venster.
     Uploaded { image: ui.ImageId, w: f32, h: f32 }
+    /// De muis hangt boven iets waaraan je kunt slepen.
+    Over { grip: frame.Grip }
+    /// Slepen aan het paneel: vastpakken, bewegen en loslaten.
+    Grab { grip: frame.Grip }
+    Drag
+    Drop
     PollSearch
+    PressLock
     PressPaste
 }
 
 /// Wat er met de focus van het venster moet gebeuren.
 @derive(Copy, Eq, Show)
 pub enum Focus { Fine, Release, Take }
+
+/// Een rij tegels: de regels `from` tot `to`, vanaf `y`. `tall` is met het kopje erboven.
+@derive(Copy)
+pub struct Line { pub from: u64, pub to: u64, pub y: f32, pub tall: f32 }
 
 pub struct State {
     pub lang: lang.Lang = .Dutch
@@ -70,6 +86,16 @@ pub struct State {
     /// Links en de bovenkant van het paneel, gemeten vanaf linksonder zoals macOS dat doet.
     pub left: f32 = 0.0
     pub ceiling: f32 = 0.0
+    /// Zoveel ruimte is er onder de bovenkant tot de rand van het scherm.
+    pub space: f32 = 2000.0
+    /// Hoe breed het paneel is, en hoe hoog het hooguit wordt; de laatste is met grafieken.
+    pub wide: f32 = WIDTH
+    pub tall: f32 = HEIGHT
+    pub tall_charts: f32 = TALL_CHARTS
+    pub over: frame.Grip = .Nothing
+    pub drag: Option<frame.Drag> = .None
+    /// De stippellijnen op het scherm tijdens het verplaatsen.
+    pub guides: Option<mac.Guides> = .None
     /// De hoogte van het paneel, verend naar wat er bij de regels past.
     pub height: spring.Spring = spring.rest(HEIGHT)
     /// Hoe ver het paneel open is: 0 is weg, 1 is open. Bij het sluiten blijft het nog even in beeld.
@@ -80,6 +106,11 @@ pub struct State {
     pub focus: Focus = .Fine
     pub text: str = ""
     pub rows: Vec<Row> = []
+    /// De rijen tegels, of leeg als de regels gewoon onder elkaar staan.
+    pub lines: Vec<Line> = []
+    pub columns: u64 = 0
+    /// De grafieken boven de lijst.
+    pub charts: Vec<Chart> = []
     /// Het antwoord dat boven de resultaten staat, zoals de uitkomst van een som.
     pub card: Option<Card> = .None
     /// De tekst van een pagina zonder lijst.
@@ -147,9 +178,44 @@ pub fn refresh(mut s: State) {
         .Plugin { id } => plugins.rows(id, s)
     }
     if s.selected >= s.rows.len() { s.selected = if s.rows.len() == 0 { 0 } else { s.rows.len() - 1 } }
-    s.paper = if s.page is .Plugin { id } { plugins.paper(id, s, WIDTH - 52.0) } else { .None }
+    s.columns = if s.page is .Plugin { id } { plugins.face(id, s).columns } else { 0 }
+    s.charts = if s.page is .Plugin { id } { plugins.charts(id, s) } else { [] }
+    s.lines = tiled(s.rows, s.columns)
+    s.paper = if s.page is .Plugin { id } { plugins.paper(id, s, s.wide - 52.0) } else { .None }
     s.peek = peek(s)
     if s.scrolled || s.paper is .Some(_) { limit(mut s) } else { follow(mut s) }
+}
+
+/// Verdeelt de regels over rijen van `columns` tegels; een kopje begint een nieuwe rij.
+fn tiled(rows: Vec<Row>, columns: u64) -> Vec<Line> {
+    let out: Vec<Line> = []
+    if columns == 0 { return out }
+    let from: u64 = 0
+    let y: f32 = 0.0
+    while from < rows.len() {
+        let to = from + 1
+        while to < rows.len() && to - from < columns && rows[to].head.len() == 0 { to += 1 }
+        let tall: f32 = if rows[from].head.len() > 0 { TILE_HEIGHT + HEAD_HEIGHT } else { TILE_HEIGHT }
+        out.push(Line { from, to, y, tall })
+        y += tall
+        from = to
+    }
+    out
+}
+
+/// De rij waar tegel `ix` in staat.
+pub fn State.line_of(s: State, ix: u64) -> u64 {
+    for i in 0..s.lines.len() { if ix < s.lines[i].to { return i } }
+    0
+}
+
+/// Eén rij omhoog of omlaag, zo recht mogelijk; voorbij het einde begint het opnieuw.
+fn climb(mut s: State, by: i64) {
+    let at = s.line_of(s.selected)
+    let column = s.selected - s.lines[at].from
+    let n = s.lines.len().to_i64()
+    let to = s.lines[((at.to_i64() + by + n) % n).to_u64()]
+    s.selected = if to.from + column < to.to { to.from + column } else { to.to - 1 }
 }
 
 /// Alles waar een sneltoets op kan. Het paneel zelf openen staat vooraan.
@@ -162,8 +228,12 @@ pub fn shortcuts(s: State) -> Vec<keys.Command> {
 /// Het aantal vaste regels bovenaan: 1 als de rekenkaart er staat, anders 0.
 pub fn State.pinned(s: State) -> u64 { if s.card is .Some(_) && s.rows.len() > 0 { 1 } else { 0 } }
 
-/// Hoeveel gewone regels er tegelijk in beeld passen.
-pub fn State.room(s: State) -> u64 { if s.pinned() > 0 { ROWS_UNDER_CARD } else { ROWS } }
+/// Hoe hoog het paneel op deze pagina hooguit wordt.
+pub fn State.most(s: State) -> f32 {
+    let want = if s.charts.len() > 0 { s.tall_charts } else { s.tall }
+    let fits = if want > s.space - frame.MARGIN { s.space - frame.MARGIN } else { want }
+    if fits < frame.MIN_HEIGHT { frame.MIN_HEIGHT } else { fits }
+}
 
 /// Hoe hoog een regel is, met zijn kopje.
 pub fn Row.tall(r: Row) -> f32 { if r.head.len() > 0 { ROW_HEIGHT + HEAD_HEIGHT } else { ROW_HEIGHT } }
@@ -176,16 +246,23 @@ pub fn State.top_of(s: State, ix: u64) -> f32 {
 }
 
 /// De hoogte van alle gewone regels samen, en van het deel dat in beeld past.
-fn State.content(s: State) -> f32 { if s.paper is .Some(p) { p.content() } else { s.top_of(s.rows.len()) } }
-pub fn State.frame(s: State) -> f32 { if s.paper is .Some(_) { HEIGHT - CHROME - 10.0 - paper.HEAD } else { s.room().to_f32() * ROW_HEIGHT } }
+fn State.content(s: State) -> f32 { if s.paper is .Some(p) { p.content() } else if s.lines.len() > 0 { let l = s.lines[s.lines.len() - 1]; l.y + l.tall } else { s.top_of(s.rows.len()) } }
+/// Hoeveel punten van de lijst er tegelijk in beeld passen.
+pub fn State.frame(s: State) -> f32 {
+    let taken = if s.paper is .Some(_) { paper.HEAD } else if s.charts.len() > 0 { CHARTS_HEIGHT } else if s.pinned() > 0 { UNDER_CARD + 32.0 } else { 0.0 }
+    let left = s.most() - CHROME - 10.0 - taken
+    if left < ROW_HEIGHT { ROW_HEIGHT } else { left }
+}
 
 /// Schuift de lijst zo dat de gekozen regel in beeld is.
 fn follow(mut s: State) {
     let first = s.pinned()
     if s.selected < first { s.scroll_to = 0.0 } else {
         if s.rows.len() == 0 { s.scroll_to = 0.0; return }
-        let y = s.top_of(s.selected)
-        let end = y + s.rows[s.selected].tall()
+        let tiles = s.lines.len() > 0
+        let line = s.line_of(s.selected)
+        let y = if tiles { s.lines[line].y } else { s.top_of(s.selected) }
+        let end = y + (if tiles { s.lines[line].tall } else { s.rows[s.selected].tall() })
         if y < s.scroll_to { s.scroll_to = y }
         if end > s.scroll_to + s.frame() { s.scroll_to = end - s.frame() }
     }
@@ -230,7 +307,9 @@ fn commands(s: State) -> Vec<Row> {
         // Het paneel openen heeft geen zin als je er al in zit.
         if c.act == (.Toggle { page: .Search }) { continue }
         let side: Side = if keys.chord(s.prefs.binds, c) is .Some(k) { .Caps { caps: shown_caps(k, l) } } else { .Text }
-        out.push(Row { side, ..command(l, c.symbol, lang.Name { nl: c.title.clone(), en: c.en.clone() }, c.detail, c.act) })
+        let row = command(l, c.symbol, lang.Name { nl: c.title.clone(), en: c.en.clone() }, c.detail, c.act)
+        if c.also.len() > 0 { row.also = "${row.also}|${c.also}" }
+        out.push(Row { side, ..row })
     }
     for row in move plugins.extras(s) { out.push(move row) }
     out.push(Row { side: .Caps { caps: ["⌘", ","] }, ..command(l, "gearshape", lang.Name { nl: "Instellingen", en: "Settings" }, "", .Toggle { page: .Settings }) })
@@ -397,7 +476,9 @@ fn search_rows(s: State) -> Vec<Row> {
     if s.card is .Some(a) {
         out.push(Row { icon: .Symbol { name: "equal.square.fill" }, title: a.right.clone(), detail: "", kind: "", act: .Copy { text: a.copy.clone() } })
     }
-    for row in promote(s, text, found) { out.push(row.clone()) }
+    let first = plugins.leads(s, text)
+    for row in first { out.push(row.clone()) }
+    for row in promote(s, text, found) { if !lists(first, row.act) { out.push(row.clone()) } }
     // Pas als Spotlight klaar is mag dit bovenaan staan, anders kiest een snelle ↩ het in plaats van een bestand.
     if text.len() >= 2 && (out.len() > 0 || !s.search.active()) { for row in move plugins.offers(s, text) { out.push(move row) } }
     if !s.sees_all && text.len() >= 2 { out.push(file_access_row(s.lang)) }
@@ -428,6 +509,7 @@ fn settings_rows(s: State) -> Vec<Row> {
         all.push(setting(l, l.say(c.group.nl, c.group.en), c.symbol, lang.Name { nl: c.title.clone(), en: c.en.clone() }, "", l.say("Geen", "None"), .Record { ix }, side))
     }
     all.push(setting(l, l.say("Herstellen", "Reset"), "arrow.counterclockwise", lang.Name { nl: "Alle sneltoetsen herstellen", en: "Reset All Shortcuts" }, "", l.say("Standaard", "Default"), .ResetKeys, .Text))
+    all.push(setting(l, l.say("Herstellen", "Reset"), "macwindow", lang.Name { nl: "Plek en grootte van Redlight", en: "Position and Size of Redlight" }, l.say("versleep de bovenbalk of een rand", "drag the top bar or an edge"), l.say("Standaard", "Default"), .ResetPlace, .Text))
     let text = std.text.lower(std.text.trim(s.text))
     let out: Vec<Row> = []
     let last: str = ""
@@ -509,6 +591,8 @@ fn hide(mut s: State) needs { mac.Cf, mac.Md } {
     s.visible = false
     s.had_focus = false
     s.opened.to = 0.0
+    s.drag = .None
+    s.over = .Nothing
     s.apps_due = true
     if s.motion is .Instant { s.opened = spring.rest(0.0) }
     spotlight.stop(mut s.search)
@@ -527,13 +611,16 @@ pub fn State.alpha(s: State) -> f32 {
 }
 
 /// De plek en maat van het venster nu, in hele punten: links, onder, breedte en hoogte.
-/// Het paneel vouwt open vanuit de zoekbalk en veert daarbij iets door.
+/// Bij het openen zakt het paneel op zijn plek en veert het daarbij iets door; de maat ligt dan al vast.
 pub fn State.place(s: State) -> (f32, f32, f32, f32) {
     let away: f32 = if s.motion is .Full { 1.0 - s.opened.at } else { 0.0 }
-    let side = std.f32.round(WIDTH * 0.025 * away)
-    let h = std.f32.round(s.height.at * (1.0 - 0.22 * away))
-    let top = s.ceiling - std.f32.round(10.0 * away)
-    (s.left + side, top - h, WIDTH - 2.0 * side, h)
+    let h = std.f32.round(s.height.at)
+    (s.left, s.ceiling + std.f32.round(28.0 * away) - h, s.wide, h)
+}
+
+/// Hoe groot de inhoud getekend wordt, tot 1 voor ware grootte. Groter kan niet: dan valt de rand buiten het venster.
+pub fn State.scale(s: State) -> f32 {
+    if !(s.motion is .Full) || s.opened.at >= 1.0 { 1.0 } else { 1.0 - 0.08 * (1.0 - s.opened.at) }
 }
 
 /// Laat het openen, sluiten en groeien verder veren.
@@ -571,9 +658,7 @@ fn show(mut s: State, page: Page, mut cmds: ui.Cmds<Msg>) needs { mac.Cf, mac.Md
         // De lijst staat al klaar; alleen als er net een app bij kwam of wegging, moet het meteen.
         if s.apps.len() == 0 || spotlight.apps_stamp(s.home) != s.apps_stamp { load_apps(mut s) }
         s.sees_all = spotlight.sees_all_files(s.home)
-        let at = screen.panel_origin(WIDTH.to_f64(), HEIGHT.to_f64())
-        s.left = at.x.to_f32()
-        s.ceiling = at.y.to_f32() + HEIGHT
+        arrange(mut s, screen.free())
         s.today = local_day(s.now)
         s.recent.clear()
         for key in s.usage.latest() {
@@ -662,7 +747,7 @@ fn run(mut s: State, act: Act, mut cmds: ui.Cmds<Msg>) needs { mac.Cf, mac.Md, m
         .Open { path } => {
             if spotlight.open(path) { hide(mut s) } else { s.note = s.lang.say("Openen is mislukt: ${spotlight.file_name(path)}", "Opening failed: ${spotlight.file_name(path)}") }
         }
-        .Link { url } => { if spotlight.open_link(url) { hide(mut s) } else { s.note = s.lang.say("Systeeminstellingen openen is mislukt", "Opening System Settings failed") } }
+        .Link { url } => { if spotlight.open_link(url) { hide(mut s) } else { s.note = s.lang.say("Openen is mislukt", "Opening failed") } }
         .Toggle { page } => { if s.visible && s.page == page { hide(mut s) } else { show(mut s, page, mut cmds) } }
         .Plugin { act: a } => plugins.run(mut s, a, mut cmds)
         .Change { pref } => change(mut s, pref)
@@ -672,6 +757,17 @@ fn run(mut s: State, act: Act, mut cmds: ui.Cmds<Msg>) needs { mac.Cf, mac.Md, m
             s.keys_changed = true
             refresh(mut s)
             cmds.focus(recorder_id())
+        }
+        .ResetPlace => {
+            let usual = settings.Settings {}
+            s.prefs.aside = usual.aside
+            s.prefs.above = usual.above
+            s.prefs.wide = usual.wide
+            s.prefs.tall = usual.tall
+            s.prefs.tall_charts = usual.tall_charts
+            arrange(mut s, screen.free())
+            s.note = s.lang.say("Het venster staat weer op zijn gewone plek", "The window is back in its usual place")
+            keep_prefs(mut s)
         }
         .ResetKeys => {
             if !s.asked {
@@ -707,7 +803,7 @@ fn activate(mut s: State, mut cmds: ui.Cmds<Msg>) needs { mac.Cf, mac.Md, mac.Ob
     if s.page is .Search && !(act is .Copy { .. }) {
         s.usage.touch(usage_key(s.rows[s.selected]), s.now)
         // Mislukt dit, dan is alleen de volgorde de volgende keer iets minder slim.
-        let _ = usage.save(s.usage, data_dir(s.home))
+        let _ = usage.save(s.usage, data_dir(s.home), USAGE)
     }
     run(mut s, act, mut cmds)
 }
@@ -741,7 +837,7 @@ pub fn actions(s: State) -> Vec<Action> {
             Action { title: l.say("Uitzetten", "Turn Off"), caps: ["⌘", "⌫"], key: .Backspace, mods: ui.Mods { cmd: true }, msg: .Unbind { ix } }
             enter_action(l.say("Opnemen", "Record"))
         ]
-        .Some(.ResetKeys) => [enter_action(l.say("Herstellen", "Reset"))]
+        .Some(.ResetKeys) | .Some(.ResetPlace) => [enter_action(l.say("Herstellen", "Reset"))]
         _ => []
     }
     for a in move plugins.actions(s, act) { all.push(move a) }
@@ -753,22 +849,82 @@ pub fn actions(s: State) -> Vec<Action> {
     out
 }
 
+/// Zet het paneel op de plek en maat uit de instellingen, op scherm `on`.
+fn arrange(mut s: State, on: mac.Rect) {
+    s.wide = s.prefs.wide.to_f32()
+    if s.wide > on.w.to_f32() { s.wide = on.w.to_f32() }
+    s.tall = s.prefs.tall.to_f32()
+    s.tall_charts = s.prefs.tall_charts.to_f32()
+    let (left, top) = frame.place(s.prefs.aside, s.prefs.above, s.wide, on)
+    s.left = left
+    s.ceiling = top
+    s.space = top - on.y.to_f32()
+}
+
+fn grab(mut s: State, grip: frame.Grip, mouse: mac.Point) {
+    s.drag = .Some(frame.Drag { grip, mouse, left: s.left, top: s.ceiling, w: s.wide, h: std.f32.round(s.height.at) })
+}
+
+/// Volgt de muis. Geeft de stippellijnen terug als het hele paneel beweegt.
+fn drag(mut s: State, mouse: mac.Point, on: mac.Rect) -> Option<frame.Snap> {
+    let .Some(d) = s.drag else { return .None }
+    let (dx, dy) = ((mouse.x - d.mouse.x).to_f32(), (mouse.y - d.mouse.y).to_f32())
+    // Een klik met een trillende hand is nog geen slepen.
+    if !d.moved && std.f32.abs(dx) < 3.0 && std.f32.abs(dy) < 3.0 { return .None }
+    d.moved = true
+    s.drag = .Some(d)
+    if d.grip is .Whole {
+        let at = frame.snap(d.left + dx, d.top + dy, s.wide, std.f32.round(s.height.at), on)
+        s.left = at.left
+        s.ceiling = at.top
+        s.space = at.top - on.y.to_f32()
+        return .Some(at)
+    }
+    let charts = s.charts.len() > 0
+    let (left, w, h) = frame.resize(d, dx, 0.0 - dy, if charts { TALL_CHARTS } else { HEIGHT }, on)
+    s.left = left
+    s.wide = w
+    if d.grip.lower() {
+        if charts { s.tall_charts = h } else { s.tall = h }
+        s.height = spring.rest(h)
+    }
+    .None
+}
+
+/// Onthoudt waar het paneel losgelaten is. Zegt of er iets veranderde.
+fn drop_panel(mut s: State, on: mac.Rect) -> bool {
+    let moved = if s.drag is .Some(d) { d.moved } else { false }
+    s.drag = .None
+    if !moved { return false }
+    let (aside, above) = frame.shift(s.left, s.ceiling, s.wide, on)
+    s.prefs.aside = aside
+    s.prefs.above = above
+    s.prefs.wide = s.wide.to_u64()
+    s.prefs.tall = s.tall.to_u64()
+    s.prefs.tall_charts = s.tall_charts.to_u64()
+    true
+}
+
 /// De hoogte die bij de regels van nu past.
 pub fn fitting(s: State) -> f32 {
+    let most = s.most()
+    // Tijdens het slepen aan de onderrand volgt het paneel je muis, ook als er minder regels zijn.
+    if s.drag is .Some(d) && d.moved && d.grip.lower() { return most }
     if s.paper is .Some(p) {
         let h = CHROME + 10.0 + (if p.hint.len() > 0 { 38.0 } else { paper.HEAD + p.content() })
-        return if h > HEIGHT { HEIGHT } else { h }
+        return if h > most { most } else { h }
     }
-    if s.split() { return HEIGHT }
+    if s.split() || s.charts.len() > 0 { return most }
     let loose = s.rows.len() - s.pinned()
     let shown = if s.content() > s.frame() { s.frame() } else { s.content() }
     let list = if s.pinned() > 0 { if loose > 0 { UNDER_CARD + shown } else { CARD_END } } else if loose > 0 { shown } else { 48.0 }
     let h = CHROME + list + 10.0
-    if h > HEIGHT { HEIGHT } else { h }
+    if h > most { most } else { h }
 }
 
 /// Brengt voorbeeld, plugins en hoogte in lijn met de nieuwe toestand.
 fn settle(mut s: State) needs { mac.Cf, mac.Objc, mac.Libc, std.sys.Fs } {
+    if s.drag is .None && s.guides is .Some(g) { mac.guides_over(g); s.guides = .None }
     s.peek = peek(s)
     // Staat het voorbeeld er eenmaal, dan blijft het ook bij apps en opdrachten staan tot je verder typt.
     let split = s.split()
@@ -785,7 +941,7 @@ fn settle(mut s: State) needs { mac.Cf, mac.Objc, mac.Libc, std.sys.Fs } {
 /// Of `msg` van een klik of toets in het paneel zelf komt.
 fn for_panel(msg: Msg) -> bool {
     match msg {
-        .Pick { .. } | .Activate | .Escape | .Run { .. } | .Reveal { .. } | .Unbind { .. } => true
+        .Pick { .. } | .Activate | .Escape | .Run { .. } | .Reveal { .. } | .Unbind { .. } | .Over { .. } | .Grab { .. } | .Drag | .Drop => true
         _ => false
     }
 }
@@ -808,8 +964,14 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { mac.Cf, m
         .Move { by } => {
             if s.paper is .Some(_) { s.scroll_to += by.to_f32() * 3.0 * paper.LINE; limit(mut s); return }
             let n = s.rows.len().to_i64()
-            if n > 0 { s.selected = ((s.selected.to_i64() + by + n) % n).to_u64() }
+            if s.lines.len() > 0 { climb(mut s, by) } else if n > 0 { s.selected = ((s.selected.to_i64() + by + n) % n).to_u64() }
             s.asked = false
+            s.scrolled = false
+            follow(mut s)
+        }
+        .Step { by } => {
+            let n = s.rows.len().to_i64()
+            if n > 0 { s.selected = ((s.selected.to_i64() + by + n) % n).to_u64() }
             s.scrolled = false
             follow(mut s)
         }
@@ -846,6 +1008,24 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { mac.Cf, m
             for k in keys { if list.len() > 0 { list.push(", ") }; list.push(k) }
             s.note = s.lang.say("Al in gebruik door macOS of een andere app: $list", "Already in use by macOS or another app: ${std.text.replace(list, "Spatie", "Space")}")
         }
+        .Over { grip } => s.over = grip
+        .Grab { grip } => grab(mut s, grip, screen.mouse())
+        .Drag => {
+            let on = screen.free()
+            let sized = if s.drag is .Some(d) { d.grip.sizes() } else { false }
+            if drag(mut s, screen.mouse(), on) is .Some(at) {
+                // Op een ander scherm komen er nieuwe lijnen.
+                if s.guides is .Some(g) && g.on != on { mac.guides_over(g); s.guides = .None }
+                if s.guides is .None { s.guides = .Some(mac.guides(on)) }
+                if s.guides is .Some(g) { mac.guide(g, (at.x.to_f64(), at.on_x), (at.y.to_f64(), at.on_y)) }
+            }
+            if sized { refresh(mut s) }
+        }
+        .Drop => {
+            if drop_panel(mut s, screen.free()) { keep_prefs(mut s) }
+            // Het slepen nam het zoekveld de toetsen af.
+            cmds.focus(field_id())
+        }
         .PollSearch => {
             if s.search.active() && s.search.done() {
                 if s.page is .Plugin { id } { plugins.found(id, mut s) } else { s.files = spotlight.collect(s.search, std.text.trim(s.text)) }
@@ -854,11 +1034,12 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { mac.Cf, m
             }
         }
         .PressPaste => board.press_paste()
+        .PressLock => board.press_lock()
     }
 }
 
 /// Loopt een paar keer per seconde, ook als het paneel dicht is. Waar als het opnieuw getekend moet worden.
-pub fn watch(mut s: State) -> bool needs { mac.Cf, mac.Objc, mac.Libc, std.sys.Fs } {
+pub fn watch(mut s: State) -> bool needs { mac.Cf, mac.Objc, mac.Libc, std.sys.Fs, std.sys.Clock } {
     let draw = false
     // Eén keer tekenen haalt meteen de pictogrammen van nieuwe apps op.
     if s.apps_due && !s.on_screen() {

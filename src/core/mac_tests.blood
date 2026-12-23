@@ -1,0 +1,13 @@
+namespace redlight.mac
+
+test "een stippellijn krijgt een pad en een kleur, zonder venster" {
+    provide { Cf, Cg, Objc } {
+        let pool = Objc.pool_push()
+        defer Objc.pool_pop(pool)
+        let line = dashes()
+        defer Cf.release(line)
+        trace(line, (10.0, 0.0), (10.0, 500.0), true)
+        trace(line, (0.0, 20.0), (900.0, 20.0), false)
+        assert Objc.outline(line) is .Some(_)
+    }
+}

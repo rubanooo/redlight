@@ -1,0 +1,56 @@
+namespace redlight.emoji
+
+fn sample() -> redlight.State {
+    let s = redlight.State { visible: true, page: PAGE }
+    for i in 0..23u64 { s.plugins.emoji.all.push(entry("😀", false, 0, "grijnzend gezicht", "grinning face")) }
+    s.plugins.emoji.all.push(entry("👍", true, 1, "duim omhoog", "thumbs up"))
+    s.plugins.emoji.all.push(entry("☝️", true, 1, "wijsvinger omhoog", "index pointing up"))
+    redlight.refresh(mut s)
+    s
+}
+
+test "een huidskleur komt direct na het eerste teken" {
+    assert tint("👍", 0) == "👍" && tint("👍", 3) == "👍🏽"
+    assert tint("☝️", 1) == "☝🏻"
+    assert tint("👩‍💻", 5) == "👩🏿‍💻"
+}
+
+test "zoekt in beide talen en op andere woorden" {
+    let s = sample()
+    for (text, n) in [("duim", 1u64), ("thumb up", 1), ("omhoog", 2), ("like", 1), ("lachen", 23), ("uim", 0)] {
+        s.text = text.clone()
+        redlight.refresh(mut s)
+        assert s.rows.len() == n
+    }
+}
+
+test "een bekend woord staat voor een langere naam" {
+    let s = sample()
+    s.plugins.emoji.all = [entry("💘", false, 0, "hart met pijl", "heart with arrow"), entry("❤️", false, 0, "rood hart", "red heart")]
+    s.text = "Hart"
+    redlight.refresh(mut s)
+    assert s.rows.len() == 2 && s.rows[0].title == "rood hart"
+}
+
+test "het raster begint per groep op een nieuwe rij" {
+    let s = sample()
+    assert s.lines.len() == 4 && s.lines[2].to - s.lines[2].from == 3 && s.lines[3].from == 23
+    assert s.lines[0].tall > s.lines[1].tall
+    // Omlaag vanaf de negende kolom komt uit op de laatste tegel van een kortere rij.
+    s.selected = 18
+    redlight.climb(mut s, 1)
+    assert s.selected == 22
+    redlight.climb(mut s, 2)
+    assert s.selected == 2
+}
+
+test "wat je vaak gebruikt staat bovenaan" {
+    let s = sample()
+    s.plugins.emoji.used.touch("👍", s.now)
+    redlight.refresh(mut s)
+    assert s.rows[0].head == "Vaak gebruikt" && s.rows[0].title == "duim omhoog" && s.rows[1].head == "Smileys"
+}
+
+test "de sneltoets is die van macOS" {
+    assert commands()[0].preset() is .Some(c) && c.shown() == "⌃⌘Spatie"
+}

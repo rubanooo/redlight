@@ -1,0 +1,410 @@
+/// Activiteit als plugin: grafieken van processor, geheugen en netwerk, met eronder wat het meeste gebruikt.
+namespace redlight.activity
+
+pub struct Data {
+    host: u32 = 0
+    cores: u64 = 1
+    ticks: u64 = 0
+    last: Counters = Counters {}
+    pub memory: Memory = Memory {}
+    /// De afgelopen minuut, het nieuwste achteraan. Loopt ook als het paneel dicht is.
+    pub cpu: Vec<f64> = []
+    pub filled: Vec<f64> = []
+    pub down: Vec<f64> = []
+    pub up: Vec<f64> = []
+    pub groups: Vec<Group> = []
+    before: Map<i32, u64> = Map.new<i32, u64>()
+    /// Wanneer de processen het laatst geteld zijn, en hoe vaak sinds de pagina openging.
+    counted: i64 = 0
+    rounds: u64 = 0
+    job: Option<redlight.media.Task> = .None
+    pub by_memory: bool = true
+    /// Welke groepen uitgeklapt zijn. Zolang er een openstaat, blijft alles op de plek in `ranks`.
+    pub unfolded: Vec<str> = []
+    ranks: Map<str, u64> = Map.new<str, u64>()
+    /// Wat de processen in uitgeklapte groepen doen.
+    pub purposes: Map<i32, str> = Map.new<i32, str>()
+    /// Waarvoor al eenmaal bevestiging is gevraagd; telt alleen zolang `State.asked` waar is.
+    sure: str = ""
+}
+
+@derive(Eq)
+pub enum Act {
+    /// Klapt een groep open of dicht.
+    Fold { key: str }
+    /// Sluit één proces af, of met `pid` 0 de hele groep.
+    Quit { key: str, pid: i32 }
+    Force { key: str, pid: i32 }
+    Sort
+}
+
+const PAGE: redlight.Page = .Plugin { id: .Activity }
+/// Zoveel metingen passen er in een grafiek; bij elke derde blik op het klembord komt er een bij.
+const POINTS: u64 = redlight.CHART_POINTS
+const EVERY: u64 = 3
+const FILE: str = "processen.txt"
+const MOST: u64 = 60
+const RED: u32 = 0xff6259
+const BLUE: u32 = 0x5eaaff
+const GREEN: u32 = 0x62d58c
+const SIGTERM: i32 = 15
+const SIGKILL: i32 = 9
+
+fn act(a: Act) -> redlight.Act { .Plugin { act: .Activity { act: a.clone() } } }
+
+pub fn info() -> redlight.plugins.Info {
+    redlight.plugins.Info {
+        key: "activity", symbol: "waveform.path.ecg", name: redlight.lang.Name { nl: "Activiteit", en: "Activity" }
+        about: redlight.lang.Name { nl: "processor, geheugen en netwerk", en: "processor, memory and network" }
+    }
+}
+
+pub fn commands() -> Vec<redlight.keys.Command> {
+    [redlight.keys.Command { id: "activity", title: "Activiteit bekijken", en: "View Activity", symbol: "waveform.path.ecg", act: .Toggle { page: PAGE }, also: "activity monitor|taakbeheer|task manager|cpu|processor|geheugen|memory|ram|netwerk|network|processen|processes|traag|slow" }]
+}
+
+fn push(mut list: Vec<f64>, x: f64) {
+    list.push(x)
+    if list.len() > POINTS { list = list.slice(list.len() - POINTS, list.len()) }
+}
+
+/// Of de pagina nu in beeld is.
+fn open(s: redlight.State) -> bool { s.visible && s.page == PAGE }
+
+/// Meet de hele Mac. Dat kost bijna niets, dus het loopt altijd door: de grafiek is bij openen al gevuld.
+pub fn watch(mut s: redlight.State) -> bool needs { redlight.mac.Libc, std.sys.Clock } {
+    let d = s.plugins.activity.ticks
+    s.plugins.activity.ticks += 1
+    if d % EVERY != 0 { return false }
+    if s.plugins.activity.host == 0 {
+        s.plugins.activity.host = redlight.mac.Libc.host()
+        s.plugins.activity.cores = setting("hw.logicalcpu")
+        if s.plugins.activity.cores == 0 { s.plugins.activity.cores = 1 }
+    }
+    let now = counters(s.plugins.activity.host)
+    let then = s.plugins.activity.last
+    s.plugins.activity.last = now
+    s.plugins.activity.memory = memory(s.plugins.activity.host)
+    if then.at > 0 { note(mut s.plugins.activity, then, now) }
+    if !open(s) { return false }
+    renew(mut s)
+    true
+}
+
+fn note(mut d: Data, then: Counters, now: Counters) {
+    // De tellers van macOS beginnen na een tijd weer bij nul; dan slaan we een meting over.
+    if now.total <= then.total || now.busy < then.busy || now.at <= then.at { return }
+    let seconds = (now.at - then.at).to_f64() / 1.0e9
+    push(mut d.cpu, (now.busy - then.busy).to_f64() / (now.total - then.total).to_f64())
+    push(mut d.filled, if d.memory.total > 0 { d.memory.used.to_f64() / d.memory.total.to_f64() } else { 0.0 })
+    push(mut d.down, if now.received >= then.received { (now.received - then.received).to_f64() / seconds } else { 0.0 })
+    push(mut d.up, if now.sent >= then.sent { (now.sent - then.sent).to_f64() / seconds } else { 0.0 })
+}
+
+/// Tekent de lijst opnieuw. De keuze blijft bij dezelfde app, behalve bovenaan: daar zie je steeds de drukste.
+fn renew(mut s: redlight.State) {
+    let chosen: Option<redlight.Act> = if s.selected < s.rows.len() && (s.selected > 0 || s.asked || s.plugins.activity.unfolded.len() > 0) { .Some(s.rows[s.selected].act.clone()) } else { .None }
+    redlight.refresh(mut s)
+    let .Some(a) = chosen else { return }
+    for i in 0..s.rows.len() { if s.rows[i].act == a { s.selected = i } }
+    if !s.scrolled { redlight.follow(mut s) }
+}
+
+pub fn opened(mut s: redlight.State) {
+    s.plugins.activity.rounds = 0
+    s.plugins.activity.unfolded.clear()
+    s.plugins.activity.purposes = Map.new<i32, str>()
+}
+
+fn unfolded(d: Data, key: str) -> bool { for k in d.unfolded { if k == key { return true } }; false }
+
+/// De groepen op volgorde. Staat er een open, dan houden ze hun plek, zodat er niets onder je vingers verschuift.
+fn ordered(d: Data) -> Vec<Group> {
+    let list = [g.clone() for g in d.groups]
+    sort(mut list, d.by_memory)
+    if d.unfolded.len() == 0 { return list }
+    let at: Vec<(u64, u64)> = [(d.ranks.lookup(list[i].key) ?? 1_000_000 + i, i) for i in 0..list.len()]
+    std.slice.sort_by(mut at, |a: (u64, u64), b: (u64, u64)| -> std.Ordering { if a.0 < b.0 { .Less } else { .Greater } })
+    [list[x.1].clone() for x in at]
+}
+
+/// De processen van een groep, de drukste eerst; ook zij houden hun plek.
+fn parts(d: Data, g: Group) -> Vec<Part> {
+    let at: Vec<(u64, f64, u64)> = []
+    for i in 0..g.parts.len() {
+        let p = g.parts[i]
+        // Bij gelijke drukte telt het geheugen.
+        let size = p.memory.to_f64() / 1.0e15
+        at.push((d.ranks.lookup("${p.pid}") ?? 1_000_000, if d.by_memory { size } else { p.cpu + size / 1.0e6 }, i))
+    }
+    std.slice.sort_by(mut at, |a: (u64, f64, u64), b: (u64, f64, u64)| -> std.Ordering {
+        if a.0 != b.0 { return if a.0 < b.0 { .Less } else { .Greater } }
+        if a.1 != b.1 { return if a.1 > b.1 { .Less } else { .Greater } }
+        if a.2 < b.2 { .Less } else { .Greater }
+    })
+    [g.parts[x.2].clone() for x in at]
+}
+
+/// Onthoudt de volgorde van nu.
+fn hold(mut d: Data) {
+    let ranks: Map<str, u64> = Map.new<str, u64>()
+    let n: u64 = 0
+    for g in ordered(d) {
+        ranks.insert(g.key.clone(), n)
+        n += 1
+        if !unfolded(d, g.key) { continue }
+        for p in parts(d, g) { ranks.insert("${p.pid}", n); n += 1 }
+    }
+    d.ranks = move ranks
+}
+
+/// Vraagt op wat de processen in uitgeklapte groepen doen, elk maar één keer.
+fn learn(mut s: redlight.State) needs { redlight.mac.Libc } {
+    let new: Vec<(i32, str)> = []
+    for g in s.plugins.activity.groups {
+        if !g.ours || !unfolded(s.plugins.activity, g.key) { continue }
+        for p in g.parts { if !s.plugins.activity.purposes.contains(p.pid) { new.push((p.pid, purpose(s.lang, arguments(p.pid), s.home))) } }
+    }
+    for x in new { s.plugins.activity.purposes.insert(x.0, x.1.clone()) }
+}
+
+/// De eerste twee tellingen komen snel na elkaar, zodat er meteen cijfers staan.
+pub fn pace(s: redlight.State) -> u64 {
+    if s.plugins.activity.job is .Some(_) { return 20 }
+    if !open(s) { return 0 }
+    if s.plugins.activity.rounds == 0 { 10 } else if s.plugins.activity.rounds == 1 { 250 } else { 1000 }
+}
+
+/// Telt de processen, alleen zolang de pagina openstaat.
+pub fn work(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc, redlight.mac.Libc, std.sys.Fs, std.sys.Clock } {
+    let path = "${redlight.data_dir(s.home)}/$FILE"
+    let .Some(t) = s.plugins.activity.job else {
+        if open(s) { s.plugins.activity.job = .Some(redlight.media.launch("/bin/sh", ["-c", "exec /bin/ps -Axo pid=,time=,rss=,comm= > \"$1\"", "sh", path])) }
+        return
+    }
+    if !t.done() { return }
+    let worked = t.worked()
+    t.forget()
+    s.plugins.activity.job = .None
+    s.plugins.activity.rounds += 1
+    let list = if worked { parse(redlight.disk.read(redlight.data_dir(s.home), FILE) ?? "") } else { [] }
+    let _ = redlight.disk.remove(path)
+    if list.len() == 0 { return }
+    refine(mut list)
+    count(mut s.plugins.activity, list, std.time.wall_ns())
+    learn(mut s)
+    if open(s) { renew(mut s) }
+}
+
+fn count(mut d: Data, list: Vec<Proc>, now: i64) {
+    let groups = gather(list, d.before, (now - d.counted).to_f64() * d.cores.to_f64())
+    // Half het vorige getal erbij: dan verspringt de volgorde niet bij elke piek.
+    if d.rounds > 2 {
+        let old: Map<i32, f64> = Map.new<i32, f64>()
+        for g in d.groups { for p in g.parts { old.insert(p.pid, p.cpu) } }
+        for i in 0..groups.len() {
+            for g in d.groups { if g.key == groups[i].key { groups[i].cpu = (groups[i].cpu + g.cpu) / 2.0 } }
+            for k in 0..groups[i].parts.len() { let p = groups[i].parts[k]; groups[i].parts[k].cpu = (p.cpu + (old.lookup(p.pid) ?? p.cpu)) / 2.0 }
+        }
+    }
+    let before: Map<i32, u64> = Map.new<i32, u64>()
+    for p in list { before.insert(p.pid, p.spent) }
+    d.before = move before
+    d.counted = now
+    d.groups = move groups
+}
+
+/// "4,2%", en vanaf tien procent zonder cijfer achter de komma.
+fn percent(x: f64) -> str {
+    let tenths = std.f64.round(x * 1000.0).to_u64()
+    if tenths >= 100 || tenths % 10 == 0 { "${(tenths + 5) / 10}%" } else { "${tenths / 10},${tenths % 10}%" }
+}
+
+/// Geheugen telt in stappen van 1024, zoals op de doos van je Mac.
+fn room(bytes: u64) -> str {
+    let mb = bytes / 1_048_576
+    if mb < 1000 { return "$mb MB" }
+    let tenths = (mb * 10 + 512) / 1024
+    if tenths >= 1000 || tenths % 10 == 0 { "${tenths / 10} GB" } else { "${tenths / 10},${tenths % 10} GB" }
+}
+
+fn speed(x: f64) -> str { "${redlight.preview.size(if x < 1000.0 { 0 } else { x.to_u64() / 1000 * 1000 })}/s" }
+
+fn latest(list: Vec<f64>) -> f64 { if list.len() == 0 { 0.0 } else { list[list.len() - 1] } }
+
+fn title(s: redlight.State, g: Group) -> str {
+    for a in s.apps { if a.path == g.app { return a.name.clone() } }
+    s.lang.say(g.name.nl, g.name.en)
+}
+
+pub fn charts(s: redlight.State) -> Vec<redlight.Chart> {
+    let d = s.plugins.activity
+    let l = s.lang
+    let peak = 100_000.0
+    let both: Vec<f64> = []
+    for i in 0..d.down.len() { let x = d.down[i] + d.up[i]; both.push(x); if x > peak { peak = x } }
+    let busiest: Option<u64> = .None
+    for i in 0..d.groups.len() { if d.groups[i].cpu > (if busiest is .Some(b) { d.groups[b].cpu } else { 0.02 }) { busiest = .Some(i) } }
+    let reason = if busiest is .Some(b) { l.say("vooral ${title(s, d.groups[b])}", "mostly ${title(s, d.groups[b])}") } else { l.say("verdeeld over ${d.cores} kernen", "across ${d.cores} cores") }
+    let state = if d.memory.pressure >= 4 { l.say("Geheugen · vol", "Memory · full") } else if d.memory.pressure >= 2 { l.say("Geheugen · krap", "Memory · tight") } else { l.say("Geheugen", "Memory") }
+    let disk = if d.memory.swapped > 0 { l.say(" · ${room(d.memory.swapped)} op schijf", " · ${room(d.memory.swapped)} on disk") } else { "" }
+    [
+        redlight.Chart { title: "Processor", value: percent(latest(d.cpu)), note: reason, color: RED, points: [x.to_f32() for x in d.cpu] }
+        redlight.Chart { title: state, value: room(d.memory.used), note: l.say("van ${room(d.memory.total)}$disk", "of ${room(d.memory.total)}$disk"), color: BLUE, points: [x.to_f32() for x in d.filled] }
+        redlight.Chart { title: l.say("Netwerk", "Network"), value: "↓ ${speed(latest(d.down))}", note: "↑ ${speed(latest(d.up))}", color: GREEN, points: [(x / peak).to_f32() for x in both] }
+    ]
+}
+
+fn meters(cpu: f64, memory: u64, whole: f64) -> redlight.Side {
+    .Meters { list: [
+        redlight.Meter { text: percent(cpu), level: cpu.to_f32(), color: RED }
+        redlight.Meter { text: room(memory), level: (memory.to_f64() / whole).to_f32(), color: BLUE }
+    ] }
+}
+
+pub fn rows(s: redlight.State) -> Vec<redlight.Row> {
+    let d = s.plugins.activity
+    let l = s.lang
+    let typed = std.text.lower(std.text.trim(s.text))
+    let list = ordered(d)
+    let shown: u64 = 0
+    let whole = if d.memory.total > 0 { d.memory.total.to_f64() } else { 1.0 }
+    let out: Vec<redlight.Row> = []
+    for g in list {
+        let name = title(s, g)
+        // Een groep telt ook mee als er een proces met die naam in zit; open zie je dan alleen die.
+        let whole_group = std.text.lower("$name ${g.inner}").contains(typed)
+        let inside: Vec<Part> = []
+        if !whole_group || unfolded(d, g.key) { for p in parts(d, g) { if whole_group || std.text.lower(p.name).contains(typed) { inside.push(p.clone()) } } }
+        if !whole_group && inside.len() == 0 { continue }
+        if shown >= MOST { break }
+        shown += 1
+        let n = g.parts.len()
+        let open = unfolded(d, g.key)
+        let detail = if g.inner.len() > 0 && n > 1 { l.say("$n processen, vooral ${g.inner}", "$n processes, mostly ${g.inner}") } else if g.inner.len() > 0 { g.inner.clone() } else if n > 1 { l.say("$n processen", "$n processes") } else { "" }
+        out.push(redlight.Row {
+            icon: if g.app.len() > 0 { .File { path: g.app.clone() } } else { .Symbol { name: if g.key.starts_with("macos") { "gearshape" } else if g.key == "simulator" { "iphone" } else { "terminal" } } }
+            title: name, detail, kind: "", act: if n > 1 { act(.Fold { key: g.key.clone() }) } else { act(.Quit { key: g.key.clone(), pid: 0 }) }, key: "groep ${g.key}"
+            head: if out.len() > 0 { "" } else if d.by_memory { l.say("Meeste geheugen", "Most Memory") } else { l.say("Meeste processor", "Most Processor") }
+            side: meters(g.cpu, g.memory, whole), fold: if n > 1 { .Some(open) } else { .None }
+        })
+        if n < 2 || !open { continue }
+        for p in inside {
+            let about = d.purposes.lookup(p.pid) ?? ""
+            out.push(redlight.Row {
+                icon: .Symbol { name: "circle.dotted" }, title: p.name.clone(), detail: if about.len() > 0 { "$about · ${p.pid}" } else { "${p.pid}" }, kind: ""
+                act: act(.Quit { key: g.key.clone(), pid: p.pid }), key: "proces ${p.pid}", side: meters(p.cpu, p.memory, whole), inset: 26.0
+            })
+        }
+    }
+    out
+}
+
+pub fn face(s: redlight.State) -> redlight.Face {
+    redlight.Face { symbol: "waveform.path.ecg", hint: s.lang.say("Zoek een app of proces…", "Search apps and processes…"), empty: if s.plugins.activity.groups.len() == 0 { s.lang.say("Meten…", "Measuring…") } else { s.lang.say("Niets gevonden", "Nothing found") } }
+}
+
+pub fn actions(s: redlight.State, chosen: Option<redlight.Act>) -> Vec<redlight.Action> {
+    if s.page != PAGE { return [] }
+    let cmd = ui.Mods { cmd: true }
+    let out: Vec<redlight.Action> = [redlight.Action {
+        title: if s.plugins.activity.by_memory { s.lang.say("Op processor", "By Processor") } else { s.lang.say("Op geheugen", "By Memory") }
+        caps: ["⌘", "S"], key: .Char { ch: 's' }, mods: cmd, msg: .Run { act: act(.Sort) }
+    }]
+    let .Some(.Plugin { act: .Activity { act: a } }) = chosen else { return out }
+    let (key, pid): (str, i32) = match a { .Fold { key } => (key.clone(), 0), .Quit { key, pid } => (key.clone(), pid), _ => return out }
+    let quit = act(.Quit { key: key.clone(), pid })
+    out.push(redlight.Action { title: s.lang.say("Forceer", "Force Quit"), caps: ["⌥", "⌘", "⌫"], key: .Backspace, mods: ui.Mods { cmd: true, opt: true }, msg: .Run { act: act(.Force { key: key.clone(), pid }) } })
+    let folds = a is .Fold { .. }
+    out.push(redlight.Action { title: s.lang.say("Afsluiten", "Quit"), caps: ["⌘", "⌫"], key: .Backspace, mods: cmd, msg: .Run { act: quit }, shown: folds })
+    if !folds { out.push(redlight.enter_action(s.lang.say("Afsluiten", "Quit"))) }
+    let open = unfolded(s.plugins.activity, key)
+    if folds { out.push(redlight.enter_action(if open { s.lang.say("Inklappen", "Collapse") } else { s.lang.say("Uitklappen", "Expand") })) }
+    // Met tekst in het zoekveld horen de pijltjes bij die tekst.
+    if s.text.len() == 0 && ((folds && !open) || (open && pid == 0)) { out.push(redlight.Action { title: "", caps: [], key: if open { .Left } else { .Right }, msg: .Run { act: act(.Fold { key: key.clone() }) }, shown: false }) }
+    if s.text.len() == 0 && pid != 0 { out.push(redlight.Action { title: "", caps: [], key: .Left, msg: .Run { act: act(.Fold { key }) }, shown: false }) }
+    out
+}
+
+pub fn run(mut s: redlight.State, a: Act) needs { redlight.mac.Cf, redlight.mac.Objc, redlight.mac.Libc } {
+    match a {
+        .Sort => {
+            s.plugins.activity.by_memory = !s.plugins.activity.by_memory
+            s.plugins.activity.ranks = Map.new<str, u64>()
+            hold(mut s.plugins.activity)
+            s.asked = false
+            s.note = ""
+            s.selected = 0
+            redlight.rewind(mut s)
+            redlight.refresh(mut s)
+        }
+        .Fold { key } => fold(mut s, key)
+        .Quit { key, pid } => close(mut s, key, pid, false)
+        .Force { key, pid } => close(mut s, key, pid, true)
+    }
+}
+
+/// Klapt een groep open of dicht en houdt hem gekozen.
+fn fold(mut s: redlight.State, key: str) needs { redlight.mac.Libc } {
+    s.asked = false
+    s.note = ""
+    if unfolded(s.plugins.activity, key) { s.plugins.activity.unfolded = [k.clone() for k in s.plugins.activity.unfolded if k != key] } else {
+        // Eerst de volgorde van nu vastleggen; anders springt de lijst op het moment dat je kiest.
+        hold(mut s.plugins.activity)
+        s.plugins.activity.unfolded.push(key.clone())
+        learn(mut s)
+    }
+    hold(mut s.plugins.activity)
+    redlight.refresh(mut s)
+    redlight.choose(mut s, act(.Fold { key: key.clone() }))
+}
+
+/// Sluit een groep of één proces ervan af, na een tweede keer drukken.
+fn close(mut s: redlight.State, key: str, pid: i32, force: bool) needs { redlight.mac.Cf, redlight.mac.Objc, redlight.mac.Libc } {
+    let l = s.lang
+    for g in s.plugins.activity.groups {
+        if g.key != key { continue }
+        let name = title(s, g)
+        if pid != 0 {
+            let there = false
+            for p in g.parts { if p.pid == pid { name = "${p.name} ($pid)"; there = true } }
+            if !there { break }
+        }
+        if !g.ours { s.asked = false; s.note = l.say("$name hoort bij macOS en kan hier niet worden afgesloten", "$name belongs to macOS and cannot be quit here"); return }
+        let what = "$force $pid $key"
+        if !s.asked || s.plugins.activity.sure != what {
+            s.asked = true
+            s.plugins.activity.sure = what
+            let n = g.parts.len()
+            let many = if pid == 0 && g.app.len() == 0 && n > 1 { l.say(" ($n processen)", " ($n processes)") } else { "" }
+            s.note = if force { l.say("Druk nog een keer op ⌥⌘⌫ om $name$many te forceren; wat niet bewaard is, ben je kwijt", "Press ⌥⌘⌫ again to force quit $name$many; unsaved changes are lost") } else { l.say("Druk nog een keer om $name$many af te sluiten", "Press again to quit $name$many") }
+            return
+        }
+        s.asked = false
+        s.plugins.activity.sure = ""
+        if pid != 0 { let _ = redlight.mac.Libc.kill(pid, if force { SIGKILL } else { SIGTERM }) } else if !force && g.key == "simulator" {
+            // Losse processen stoppen heeft geen zin: de simulator start ze opnieuw. De systeemplugin ruimt de opdracht op.
+            s.plugins.system.jobs.push(redlight.media.launch("/usr/bin/xcrun", ["simctl", "shutdown", "all"]))
+        } else { stop(g, force) }
+        s.note = l.say("$name wordt afgesloten", "Quitting $name")
+        return
+    }
+    s.asked = false
+    s.note = l.say("Dit is al afgesloten", "This has already quit")
+}
+
+fn stop(g: Group, force: bool) needs { redlight.mac.Cf, redlight.mac.Objc, redlight.mac.Libc } {
+    if !force && g.app.len() > 0 {
+        // Een gewone app mag eerst vragen of je iets wilt bewaren; zijn hulpjes stoppen vanzelf mee.
+        let asked = false
+        for r in redlight.mac.running() { if r.path == g.app { redlight.mac.quit(r.pid, false); asked = true } }
+        if asked { return }
+    }
+    for p in g.parts { if p.pid > 1 { let _ = redlight.mac.Libc.kill(p.pid, if force { SIGKILL } else { SIGTERM }) } }
+}
+
+/// De plugin gaat uit of Redlight stopt.
+pub fn halt(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc } {
+    if s.plugins.activity.job is .Some(t) { t.forget() }
+    s.plugins.activity.job = .None
+}

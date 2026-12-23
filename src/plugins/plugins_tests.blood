@@ -17,7 +17,7 @@ test "elke plugin heeft een eigen sleutel" {
 test "van een plugin die uit staat blijft alleen de schakelaar over" {
     let all = redlight.State { visible: true }
     redlight.refresh(mut all)
-    for id in [Id.Clipboard, .Shots, .Claude, .Windows] {
+    for id in [Id.Clipboard, .Shots, .Claude, .Windows, .System, .Activity, .Links, .Emoji, .Confetti] {
         let s = without(id)
         redlight.refresh(mut s)
         assert s.rows.len() < all.rows.len() && s.commands.len() < all.commands.len()

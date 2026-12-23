@@ -1,0 +1,55 @@
+/// Confetti als plugin: één opdracht die vanuit de onderhoeken over het hele scherm schiet.
+namespace redlight.confetti
+
+/// Een schot dat nog in de lucht hangt.
+@derive(Copy)
+pub struct Shot { pub party: redlight.mac.Party, pub began: i64, pub blowing: bool }
+
+pub struct Data { pub shots: Vec<Shot> = [] }
+
+@derive(Copy, Eq)
+pub enum Act { Fire }
+
+/// Zo lang komt er nieuwe confetti bij, en zo lang mag hij vallen; in nanoseconden.
+const BLOW: i64 = 300_000_000
+const FALL: i64 = 5_000_000_000
+
+pub fn info() -> redlight.plugins.Info {
+    redlight.plugins.Info {
+        key: "confetti", symbol: "party.popper", name: redlight.lang.Name { nl: "Confettikanon", en: "Confetti" }
+        about: redlight.lang.Name { nl: "als er iets te vieren is", en: "when there is something to celebrate" }
+    }
+}
+
+pub fn commands(l: redlight.lang.Lang) -> Vec<redlight.keys.Command> {
+    [redlight.keys.Command { id: "confetti", title: "Confetti schieten", en: "Shoot Confetti", symbol: "party.popper", act: .Plugin { act: .Confetti { act: .Fire } }, detail: l.say("over het hele scherm", "across the whole screen") }]
+}
+
+pub fn run(mut s: redlight.State, a: Act) needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc, std.sys.Clock } {
+    match a {
+        .Fire => {
+            s.plugins.confetti.shots.push(Shot { party: redlight.mac.party(redlight.screen.whole()), began: std.sys.Clock.now().to_i64(), blowing: true })
+            redlight.hide(mut s)
+        }
+    }
+}
+
+pub fn busy(d: Data) -> bool { d.shots.len() > 0 }
+
+/// Stopt met blazen en ruimt op wat uitgevallen is.
+pub fn work(mut d: Data) needs { redlight.mac.Cf, redlight.mac.Objc, std.sys.Clock } {
+    let now = std.sys.Clock.now().to_i64()
+    let left: Vec<Shot> = []
+    for x in d.shots {
+        let age = now - x.began
+        if age > FALL { redlight.mac.party_over(x.party); continue }
+        if age > BLOW && x.blowing { redlight.mac.party_calm(x.party) }
+        left.push(Shot { party: x.party, began: x.began, blowing: age <= BLOW })
+    }
+    d.shots = left
+}
+
+pub fn stop(mut d: Data) needs { redlight.mac.Cf, redlight.mac.Objc } {
+    for x in d.shots { redlight.mac.party_over(x.party) }
+    d.shots.clear()
+}

@@ -1,0 +1,31 @@
+namespace redlight.system
+
+test "wat niet terug te draaien is vraagt eerst bevestiging" {
+    let s = redlight.State { visible: true }
+    assert !sure(mut s, .Trash, "zeker?") && s.note == "zeker?"
+    // Een andere opdracht begint opnieuw met vragen.
+    assert !sure(mut s, .QuitAll, "alles?") && s.note == "alles?"
+    assert sure(mut s, .QuitAll, "alles?") && s.note == ""
+    assert !sure(mut s, .QuitAll, "alles?")
+    // Na bewegen of typen telt de eerste keer niet meer.
+    s.asked = false
+    assert !sure(mut s, .QuitAll, "alles?")
+}
+
+test "opdrachten zijn te vinden op andere woorden" {
+    for (text, want) in [("reboot", "Mac herstarten"), ("dark mode", "Donkere modus wisselen"), ("dempen", "Geluid dempen of aanzetten"), ("lock", "Scherm vergrendelen"), ("prullenmand", "Prullenmand legen")] {
+        let s = redlight.State { visible: true, text: text.clone() }
+        redlight.refresh(mut s)
+        assert s.rows[0].title == want
+    }
+}
+
+test "de pagina toont open apps" {
+    let s = redlight.State { visible: true, page: PAGE }
+    s.plugins.system.apps = [redlight.mac.Running { pid: 7, id: "a", name: "Mail", path: "/A/Mail.app" }, redlight.mac.Running { pid: 8, id: "b", name: "Notities", path: "/A/Notes.app" }]
+    s.text = "not"
+    redlight.refresh(mut s)
+    assert s.rows.len() == 1 && s.rows[0].act == act(.Quit { pid: 8 })
+    let shown = [a.title.clone() for a in redlight.actions(s)]
+    assert shown == ["Forceer", "Afsluiten"]
+}

@@ -25,7 +25,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundleVersion</key><string>1</string>
-    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSMinimumSystemVersion</key><string>15.0</string>
+    <key>NSAppleEventsUsageDescription</key><string>Redlight uses this for system commands such as emptying the Trash, dark mode and restarting.</string>
     <key>LSUIElement</key><true/>
     <key>LSAppNapIsDisabled</key><true/>
     <key>NSHighResolutionCapable</key><true/>
@@ -36,7 +37,7 @@ PLIST
 # Met een vast certificaat blijft de toestemming Toegankelijkheid geldig na een nieuwe build.
 # Zonder certificaat ("-") moet je die na elke build opnieuw geven.
 identity=${REDLIGHT_IDENTITY:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Apple Development[^"]*\)".*/\1/p' | head -1)}
-codesign --force --options runtime --sign "${identity:--}" "$app"
+codesign --force --options runtime --entitlements Redlight.entitlements --sign "${identity:--}" "$app"
 echo "Klaar: $app (ondertekend met ${identity:-ad hoc})"
 
 if [ "${1:-}" = "--install" ]; then

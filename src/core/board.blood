@@ -183,6 +183,8 @@ pub fn write(text: str) -> bool needs { redlight.mac.Cf, redlight.mac.Objc } {
     redlight.mac.Objc.set_string(pb, value, kind) != 0
 }
 
+const KEY_Q: u16 = 12
+const FLAG_CONTROL: u64 = 0x40000
 const KEY_V: u16 = 9
 
 const FLAG_COMMAND: u64 = 0x10_0000
@@ -190,10 +192,15 @@ const FLAG_COMMAND: u64 = 0x10_0000
 const TAP_HID: u32 = 0
 
 /// Drukt ⌘V in de voorste app. Heeft de toestemming Toegankelijkheid nodig.
-pub fn press_paste() needs { redlight.mac.Cf, redlight.mac.Keys } {
+pub fn press_paste() needs { redlight.mac.Cf, redlight.mac.Keys } { press(KEY_V, FLAG_COMMAND) }
+
+/// Drukt ⌃⌘Q, waarmee macOS het scherm vergrendelt. Heeft dezelfde toestemming nodig.
+pub fn press_lock() needs { redlight.mac.Cf, redlight.mac.Keys } { press(KEY_Q, FLAG_COMMAND | FLAG_CONTROL) }
+
+fn press(key: u16, flags: u64) needs { redlight.mac.Cf, redlight.mac.Keys } {
     for down in [1u8, 0u8] {
-        let .Some(event) = redlight.mac.Keys.event_create(.None, KEY_V, down) else { return }
-        redlight.mac.Keys.event_set_flags(event, FLAG_COMMAND)
+        let .Some(event) = redlight.mac.Keys.event_create(.None, key, down) else { return }
+        redlight.mac.Keys.event_set_flags(event, flags)
         redlight.mac.Keys.event_post(TAP_HID, event)
         redlight.mac.Cf.release(event)
     }

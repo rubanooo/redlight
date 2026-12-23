@@ -1,0 +1,214 @@
+/// Quicklinks als plugin: eigen links met een zoekwoord, zoals "gh redlight".
+namespace redlight.links
+
+/// In `url` staat `{query}` op de plek van de zoektekst. Zonder is het een gewone link.
+@derive(Eq, Show, std.Json)
+pub struct Link { pub id: str, pub name: str, pub word: str, pub url: str }
+
+@derive(Eq)
+pub enum Act {
+    /// Met een lege `query` opent een zoeklink de voorpagina van de site.
+    Open { ix: u64, query: str }
+    Save { name: str, word: str, url: str }
+    Delete { ix: u64 }
+}
+
+const PAGE: redlight.Page = .Plugin { id: .Links }
+const SLOT: str = "{query}"
+/// Er zijn maar zoveel sneltoetsen, zie `keys.register`.
+const MAX: u64 = 30
+const LETTERS: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~"
+const HEX: str = "0123456789ABCDEF"
+
+pub fn defaults() -> Vec<Link> {
+    [
+        Link { id: "link-google", name: "Google", word: "g", url: "https://www.google.com/search?q={query}" }
+        Link { id: "link-github", name: "GitHub", word: "gh", url: "https://github.com/search?q={query}" }
+        Link { id: "link-youtube", name: "YouTube", word: "yt", url: "https://www.youtube.com/results?search_query={query}" }
+        Link { id: "link-maps", name: "Google Maps", word: "gm", url: "https://www.google.com/maps/search/{query}" }
+    ]
+}
+
+fn act(a: Act) -> redlight.Act { .Plugin { act: .Links { act: a.clone() } } }
+
+pub fn info() -> redlight.plugins.Info {
+    redlight.plugins.Info {
+        key: "links", symbol: "link", name: redlight.lang.Name { nl: "Snelkoppelingen", en: "Quicklinks" }
+        about: redlight.lang.Name { nl: "eigen links met een zoekwoord", en: "your own links with a keyword" }
+    }
+}
+
+pub fn Link.searches(k: Link) -> bool { k.url.contains(SLOT) }
+
+fn title(k: Link) -> redlight.lang.Name {
+    if k.searches() { redlight.lang.Name { nl: "Zoek op ${k.name}", en: "Search ${k.name}" } } else { redlight.lang.Name { nl: k.name.clone(), en: k.name.clone() } }
+}
+
+fn symbol(k: Link) -> str { if k.searches() { "magnifyingglass" } else { "link" } }
+
+fn detail(l: redlight.lang.Lang, k: Link) -> str { if k.searches() { l.say("${k.word} + zoektekst", "${k.word} + search text") } else { k.word.clone() } }
+
+pub fn commands(s: redlight.State) -> Vec<redlight.keys.Command> {
+    let out: Vec<redlight.keys.Command> = [redlight.keys.Command { id: "links", title: "Snelkoppelingen beheren", en: "Manage Quicklinks", symbol: "link", act: .Toggle { page: PAGE }, also: "quicklink|link maken|bladwijzer|bookmark" }]
+    for ix in 0..s.prefs.links.len() {
+        let k = s.prefs.links[ix]
+        let name = title(k)
+        out.push(redlight.keys.Command {
+            id: k.id.clone(), title: name.nl, en: name.en, symbol: symbol(k), act: act(.Open { ix, query: "" }), detail: detail(s.lang, k), also: "${k.word}|${k.name}"
+            group: redlight.lang.Name { nl: "Sneltoetsen voor snelkoppelingen", en: "Shortcuts for Quicklinks" }
+        })
+    }
+    out
+}
+
+fn row(s: redlight.State, ix: u64, query: str) -> redlight.Row {
+    let k = s.prefs.links[ix]
+    let r = redlight.command(s.lang, symbol(k), title(k), if query.len() > 0 { query.clone() } else { detail(s.lang, k) }, act(.Open { ix, query: query.clone() }))
+    r.key = k.id.clone()
+    r
+}
+
+/// Bovenaan de zoekresultaten: de link waarvan je het zoekwoord typt, met wat erachter staat.
+pub fn leads(s: redlight.State, text: str) -> Vec<redlight.Row> {
+    let words = pieces(text)
+    if words.len() == 0 { return [] }
+    let first = std.text.lower(words[0])
+    for ix in 0..s.prefs.links.len() {
+        let k = s.prefs.links[ix]
+        if k.word != first { continue }
+        // Eén losse letter is meestal het begin van een ander woord.
+        if words.len() == 1 { return if first.len() > 1 { [row(s, ix, "")] } else { [] } }
+        if k.searches() { return [row(s, ix, std.text.trim(text[words[0].len()..text.len()]))] }
+    }
+    []
+}
+
+/// Onder de zoekresultaten: zoek de hele tekst op met de eerste zoeklink, standaard Google.
+pub fn offer(s: redlight.State, text: str) -> Vec<redlight.Row> {
+    for ix in 0..s.prefs.links.len() { if s.prefs.links[ix].searches() { return [row(s, ix, text)] } }
+    []
+}
+
+fn pieces(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in std.text.split(text, " ") { if w.len() > 0 { out.push(w.clone()) } }
+    out
+}
+
+/// "GitHub gh https://…" is een naam, een zoekwoord en een link. Zonder zoekwoord geldt de naam.
+fn parse(text: str) -> Option<Act> {
+    let words = pieces(text)
+    let n = words.len()
+    if n < 2 { return .None }
+    let url = words[n - 1].clone()
+    let at = try { url.find("://")? } catch { std.NotFound { .. } => return .None }
+    if at == 0 || url.len() < at + 4 { return .None }
+    let name: Vec<str> = if n == 2 { [words[0].clone()] } else { words.slice(0, n - 2) }
+    .Some(.Save { name: std.text.join(name, " "), word: std.text.lower(words[n - 2]), url })
+}
+
+pub fn rows(s: redlight.State) -> Vec<redlight.Row> {
+    let text = std.text.trim(s.text)
+    if parse(text) is .Some(.Save { name, word, url }) {
+        let known = false
+        for k in s.prefs.links { if same_name(k.name, name) { known = true } }
+        return [redlight.command(s.lang, "plus.circle", redlight.lang.Name { nl: "Bewaar “$name” met zoekwoord $word", en: "Save “$name” with keyword $word" }, if known { s.lang.say("vervangt de vorige", "replaces the previous one") } else { "" }, act(.Save { name: name.clone(), word: word.clone(), url: url.clone() }))]
+    }
+    let out: Vec<redlight.Row> = []
+    let typed = std.text.lower(text)
+    for ix in 0..s.prefs.links.len() {
+        let k = s.prefs.links[ix]
+        if std.text.lower("${k.name} ${k.word} ${k.url}").contains(typed) { out.push(redlight.Row { detail: k.url.clone(), kind: k.word.clone(), ..row(s, ix, "") }) }
+    }
+    out
+}
+
+fn same_name(a: str, b: str) -> bool { std.text.lower(a) == std.text.lower(b) }
+
+pub fn face(s: redlight.State) -> redlight.Face {
+    redlight.Face { symbol: "link", hint: s.lang.say("Nieuw: naam, zoekwoord en link…", "New: name, keyword and link…"), empty: s.lang.say("Bijvoorbeeld: GitHub gh https://github.com/search?q={query}", "For example: GitHub gh https://github.com/search?q={query}") }
+}
+
+pub fn actions(s: redlight.State, chosen: Option<redlight.Act>) -> Vec<redlight.Action> {
+    let .Some(.Plugin { act: .Links { act: a } }) = chosen else { return [] }
+    match a {
+        .Save { .. } => [redlight.enter_action(s.lang.say("Bewaren", "Save"))]
+        .Open { ix, query } => {
+            let open = redlight.enter_action(if query.len() > 0 { s.lang.say("Zoeken", "Search") } else { s.lang.say("Openen", "Open") })
+            if s.page != PAGE { return [open] }
+            [redlight.Action { title: s.lang.say("Verwijderen", "Delete"), caps: ["⌘", "⌫"], key: .Backspace, mods: ui.Mods { cmd: true }, msg: .Run { act: act(.Delete { ix }) } }, open]
+        }
+        .Delete { .. } => []
+    }
+}
+
+/// Schrijft `text` zoals het in een link mag staan.
+fn encoded(text: str) -> str {
+    let out: str = ""
+    let bytes = std.bytes.of_str(text)
+    for b in bytes.view_of() {
+        let plain = false
+        for i in 0..LETTERS.len() { if LETTERS.byte(i) == b { out.push(LETTERS[i..i + 1]); plain = true } }
+        if plain { continue }
+        let (hi, lo) = ((b >> 4).to_u64(), (b & 15).to_u64())
+        out.push("%")
+        out.push(HEX[hi..hi + 1])
+        out.push(HEX[lo..lo + 1])
+    }
+    out
+}
+
+/// De link die opengaat voor `query`.
+fn target(url: str, query: str) -> str {
+    if !url.contains(SLOT) || query.len() > 0 { return std.text.replace(url, SLOT, encoded(query)) }
+    let start = try { url.find("://")? + 3 } catch { std.NotFound { .. } => return url.clone() }
+    let end = try { url.find_from("/", start)? } catch { std.NotFound { .. } => url.len() }
+    let site = url[0..end].clone()
+    // Staat de zoektekst in de naam van de site zelf, dan is er geen voorpagina.
+    std.text.replace(site, SLOT, "")
+}
+
+pub fn run(mut s: redlight.State, a: Act, mut cmds: ui.Cmds<redlight.Msg>) needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc, redlight.mac.Libc, std.sys.Fs, std.sys.Clock } {
+    match a {
+        .Open { ix, query } => {
+            if ix >= s.prefs.links.len() { return }
+            if redlight.spotlight.open_link(target(s.prefs.links[ix].url, query)) { redlight.hide(mut s) } else { s.note = s.lang.say("Deze link kan niet worden geopend", "This link cannot be opened") }
+        }
+        .Save { name, word, url } => {
+            if !add(mut s, name, word, url) { return }
+            redlight.commands_changed(mut s)
+            redlight.show(mut s, PAGE, mut cmds)
+            s.note = s.lang.say("“$name” is bewaard; typ $word in het zoekveld", "“$name” was saved; type $word in the search field")
+        }
+        .Delete { ix } => {
+            if ix >= s.prefs.links.len() { return }
+            let name = s.prefs.links[ix].name.clone()
+            if !s.asked { s.asked = true; s.note = s.lang.say("Druk nog een keer op ⌘⌫ om “$name” te verwijderen", "Press ⌘⌫ again to delete “$name”"); return }
+            s.asked = false
+            let gone = s.prefs.links[ix].id.clone()
+            s.prefs.links = [k.clone() for k in s.prefs.links if k.id != gone]
+            s.prefs.binds = [b.clone() for b in s.prefs.binds if b.id != gone]
+            s.note = s.lang.say("“$name” is verwijderd", "“$name” was deleted")
+            redlight.commands_changed(mut s)
+        }
+    }
+}
+
+/// Voegt een link toe, of vervangt die met dezelfde naam; zijn sneltoets blijft dan staan.
+fn add(mut s: redlight.State, name: str, word: str, url: str) -> bool {
+    let at: Option<u64> = .None
+    for ix in 0..s.prefs.links.len() {
+        let k = s.prefs.links[ix]
+        if same_name(k.name, name) { at = .Some(ix) } else if k.word == word {
+            s.note = s.lang.say("Het zoekwoord $word is al van “${k.name}”", "The keyword $word already belongs to “${k.name}”")
+            return false
+        }
+    }
+    if at is .Some(ix) {
+        s.prefs.links[ix] = Link { id: s.prefs.links[ix].id.clone(), name: name.clone(), word: word.clone(), url: url.clone() }
+        return true
+    }
+    if s.prefs.links.len() >= MAX { s.note = s.lang.say("Er passen er $MAX; verwijder er eerst een", "There is room for $MAX; delete one first"); return false }
+    s.prefs.links.push(Link { id: "link-$word-${s.now}", name: name.clone(), word: word.clone(), url: url.clone() })
+    true
+}

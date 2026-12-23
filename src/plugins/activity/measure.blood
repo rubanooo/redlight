@@ -1,0 +1,171 @@
+/// Leest hoe druk de Mac het heeft, rechtstreeks bij de kern van macOS.
+namespace redlight.activity
+
+/// De tellers van dit moment. Pas het verschil tussen twee metingen zegt iets over drukte.
+@derive(Copy)
+pub struct Counters { pub busy: u64 = 0, pub total: u64 = 0, pub received: u64 = 0, pub sent: u64 = 0, pub at: i64 = 0 }
+
+@derive(Copy)
+pub struct Memory {
+    pub total: u64 = 0
+    pub used: u64 = 0
+    /// Wat niet meer in het geheugen past en op de schijf staat.
+    pub swapped: u64 = 0
+    /// Het oordeel van macOS: 1 is ruim, 2 is krap, 4 is vol.
+    pub pressure: u64 = 1
+}
+
+const CPU_LOAD: i32 = 3
+const VM_INFO: i32 = 4
+const BUFFER: u64 = 131_072
+
+pub fn setting(name: str) -> u64 needs { redlight.mac.Libc } {
+    let out: [u64; 4] = [0; 4]
+    let len: u64 = 32
+    let key: str = "$name\u{0}"
+    if redlight.mac.Libc.sysctl_named(key, mut out, mut len, 0, 0) != 0 { return 0 }
+    if len == 4 { out[0] & 0xffff_ffff } else { out[0] }
+}
+
+fn swapped() -> u64 needs { redlight.mac.Libc } {
+    let out: [u64; 4] = [0; 4]
+    let len: u64 = 32
+    let key: str = "vm.swapusage\u{0}"
+    // Totaal, vrij en gebruikt, in die volgorde.
+    if redlight.mac.Libc.sysctl_named(key, mut out, mut len, 0, 0) != 0 { 0 } else { out[2] }
+}
+
+pub fn memory(host: u32) -> Memory needs { redlight.mac.Libc } {
+    // De plekken in `vm_statistics64`, geteld in woorden van vier bytes.
+    let out: [u32; 40] = [0; 40]
+    let count: u32 = 38
+    if redlight.mac.Libc.host_info(host, VM_INFO, mut out, mut count) != 0 { return Memory {} }
+    let (wired, purgeable, compressed, internal) = (out[3].to_u64(), out[22].to_u64(), out[32].to_u64(), out[35].to_u64())
+    let apps = if internal > purgeable { internal - purgeable } else { 0 }
+    Memory { total: setting("hw.memsize"), used: (apps + wired + compressed) * setting("hw.pagesize"), swapped: swapped(), pressure: setting("kern.memorystatus_vm_pressure_level") }
+}
+
+pub fn counters(host: u32) -> Counters needs { redlight.mac.Libc, std.sys.Clock } {
+    let load: [u32; 4] = [0; 4]
+    let count: u32 = 4
+    let _ = redlight.mac.Libc.host_info(host, CPU_LOAD, mut load, mut count)
+    // Gebruiker, systeem, niets doen, lage voorrang.
+    let busy = load[0].to_u64() + load[1].to_u64() + load[3].to_u64()
+    let (received, sent) = network()
+    Counters { busy, total: busy + load[2].to_u64(), received, sent, at: std.time.wall_ns() }
+}
+
+fn number(b: [u8], at: u64, size: u64) -> u64 {
+    let x: u64 = 0
+    for i in 0..size { x = x | b[at + i].to_u64() << (8 * i) }
+    x
+}
+
+/// Alle bytes die over wifi en kabel gingen.
+fn network() -> (u64, u64) needs { redlight.mac.Libc } {
+    let name: [i32; 6] = [4, 17, 0, 0, 6, 0]
+    let buffer: Vec<u8> = [0 for _ in 0..BUFFER]
+    let len: u64 = BUFFER
+    if redlight.mac.Libc.sysctl(name, 6, mut buffer, mut len, 0, 0) != 0 { return (0, 0) }
+    traffic(buffer.view_of(), len)
+}
+
+/// Telt de netwerkkaarten op; een VPN loopt daar al doorheen en telt dus niet apart mee.
+fn traffic(b: [u8], len: u64) -> (u64, u64) {
+    let (received, sent): (u64, u64) = (0, 0)
+    let at: u64 = 0
+    while at + 4 <= len {
+        let size = number(b, at, 2)
+        if size < 4 || at + size > len { break }
+        if b[at + 3] == 18 && size >= 112 && b[at + 32] == 6 { received += number(b, at + 96, 8); sent += number(b, at + 104, 8) }
+        at += size
+    }
+    (received, sent)
+}
+
+/// Eén proces, zoals het nu is.
+pub struct Proc {
+    pub pid: i32
+    /// Rekentijd sinds de start, in nanoseconden.
+    pub spent: u64
+    pub memory: u64
+    pub path: str
+    /// Onwaar bij processen van macOS zelf, die Redlight niet mag stoppen.
+    pub ours: bool = false
+}
+
+/// Leest de uitvoer van `ps`: nummer, rekentijd, geheugen in kB en pad.
+pub fn parse(text: str) -> Vec<Proc> {
+    let out: Vec<Proc> = []
+    for line in std.text.split(text, "\n") {
+        let rest = std.text.trim(line)
+        let cells: Vec<str> = []
+        while cells.len() < 3 {
+            let end = try { rest.find(" ")? } catch { std.NotFound { .. } => break }
+            cells.push(rest[0..end].clone())
+            rest = std.text.trim(rest[end..rest.len()])
+        }
+        if cells.len() < 3 || rest.len() == 0 { continue }
+        out.push(Proc { pid: digits(cells[0]).to_i32(), spent: spent(cells[1]), memory: digits(cells[2]) * 1024, path: rest })
+    }
+    out
+}
+
+fn digits(text: str) -> u64 {
+    let x: u64 = 0
+    for i in 0..text.len() { let b = text.byte(i); if b >= '0' && b <= '9' { x = x * 10 + (b - '0').to_u64() } }
+    x
+}
+
+/// "100:19.15" is minuten, seconden en honderdsten. Het laatste teken ertussen kan ook een komma zijn.
+fn spent(text: str) -> u64 {
+    let parts = std.text.split(std.text.replace(text, ",", "."), ":")
+    let total: u64 = 0
+    for i in 0..parts.len() {
+        // De seconden staan er in honderdsten, de minuten en uren niet.
+        total = total * 60 + digits(parts[i]) * (if i + 1 == parts.len() { 1 } else { 100 })
+    }
+    total * 10_000_000
+}
+
+/// Vult aan wat `ps` niet weet: de precieze rekentijd, en het geheugen dat ook Activiteitenweergave toont.
+pub fn refine(mut list: Vec<Proc>) needs { redlight.mac.Libc } {
+    let base: [u32; 2] = [1, 1]
+    let _ = redlight.mac.Libc.timebase(mut base)
+    for i in 0..list.len() {
+        let use: [u64; 12] = [0; 12]
+        if redlight.mac.Libc.rusage(list[i].pid, 0, mut use) != 0 { continue }
+        list[i].ours = true
+        list[i].spent = (use[2] + use[3]) * base[0].to_u64() / base[1].to_u64()
+        list[i].memory = use[9]
+    }
+}
+
+/// Waarmee een proces gestart is, zonder het programma zelf. Leeg als macOS het niet prijsgeeft.
+pub fn arguments(pid: i32) -> Vec<str> needs { redlight.mac.Libc } {
+    let name: [i32; 3] = [1, 49, pid]
+    let buffer: Vec<u8> = [0 for _ in 0..BUFFER]
+    let len: u64 = BUFFER
+    if redlight.mac.Libc.sysctl(name, 3, mut buffer, mut len, 0, 0) != 0 { return [] }
+    words(buffer.view_of(), len)
+}
+
+/// macOS geeft het aantal woorden, het pad, opvulling met nullen, en dan de woorden. Daarna volgen de
+/// omgevingsvariabelen; die blijven ongelezen, want daar staan vaak wachtwoorden in.
+fn words(b: [u8], len: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    if len < 5 { return out }
+    let count = number(b, 0, 4)
+    let at: u64 = 4
+    while at < len && b[at] != 0 { at += 1 }
+    while at < len && b[at] == 0 { at += 1 }
+    for i in 0..count {
+        let from = at
+        while at < len && b[at] != 0 { at += 1 }
+        if at >= len { break }
+        // Het eerste woord is het programma zelf.
+        if i > 0 { out.push(try { std.text.from_utf8_slice(b[from..at])? } catch { std.Malformed { .. } => "?" }) }
+        at += 1
+    }
+    out
+}

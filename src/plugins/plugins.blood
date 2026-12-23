@@ -6,9 +6,9 @@
 namespace redlight.plugins
 
 @derive(Copy, Eq, Show)
-pub enum Id { Clipboard, Calculator, Shots, Claude, Windows }
+pub enum Id { Clipboard, Calculator, Shots, Claude, Windows, System, Activity, Links, Emoji, Confetti }
 
-pub const ALL: [Id; 5] = [.Clipboard, .Calculator, .Shots, .Claude, .Windows]
+pub const ALL: [Id; 10] = [.Clipboard, .Calculator, .Shots, .Claude, .Windows, .System, .Activity, .Links, .Emoji, .Confetti]
 
 /// `key` staat op schijf als de plugin uit staat en mag dus nooit veranderen.
 pub struct Info { pub key: str, pub symbol: str, pub name: redlight.lang.Name, pub about: redlight.lang.Name }
@@ -20,6 +20,11 @@ pub fn info(id: Id) -> Info {
         .Shots => redlight.shots.info()
         .Claude => redlight.claude.info()
         .Windows => redlight.windows.info()
+        .System => redlight.system.info()
+        .Activity => redlight.activity.info()
+        .Links => redlight.links.info()
+        .Emoji => redlight.emoji.info()
+        .Confetti => redlight.confetti.info()
     }
 }
 
@@ -30,6 +35,10 @@ pub struct Data {
     pub shots: redlight.shots.Data = redlight.shots.Data {}
     pub claude: redlight.claude.Talk = redlight.claude.Talk {}
     pub windows: redlight.windows.Data = redlight.windows.Data {}
+    pub system: redlight.system.Data = redlight.system.Data {}
+    pub activity: redlight.activity.Data = redlight.activity.Data {}
+    pub emoji: redlight.emoji.Data = redlight.emoji.Data {}
+    pub confetti: redlight.confetti.Data = redlight.confetti.Data {}
 }
 
 /// De eigen handelingen van elke plugin.
@@ -39,6 +48,11 @@ pub enum Act {
     Shots { act: redlight.shots.Act }
     Claude { act: redlight.claude.Act }
     Windows { act: redlight.windows.Act }
+    System { act: redlight.system.Act }
+    Activity { act: redlight.activity.Act }
+    Links { act: redlight.links.Act }
+    Emoji { act: redlight.emoji.Act }
+    Confetti { act: redlight.confetti.Act }
 }
 
 pub fn on(s: redlight.settings.Settings, id: Id) -> bool {
@@ -59,6 +73,11 @@ pub fn commands(s: redlight.State) -> Vec<redlight.keys.Command> {
             .Shots => redlight.shots.commands()
             .Claude => redlight.claude.commands(s.lang)
             .Windows => redlight.windows.commands(s)
+            .System => redlight.system.commands()
+            .Activity => redlight.activity.commands()
+            .Links => redlight.links.commands(s)
+            .Emoji => redlight.emoji.commands()
+            .Confetti => redlight.confetti.commands(s.lang)
         }
         for c in move some { out.push(move c) }
     }
@@ -72,7 +91,8 @@ pub fn extras(s: redlight.State) -> Vec<redlight.Row> {
         match id {
             .Clipboard => out.push(redlight.clipboard.clear_row(s.lang))
             .Windows => out.push(redlight.windows.save_row(s.lang))
-            .Calculator | .Shots | .Claude => {}
+            .System => { for r in move redlight.system.extras(s.lang) { out.push(move r) } }
+            .Calculator | .Shots | .Claude | .Activity | .Links | .Emoji | .Confetti => {}
         }
     }
     out
@@ -83,9 +103,16 @@ pub fn card(s: redlight.State, text: str) -> Option<redlight.Card> {
     if on(s.prefs, .Calculator) { redlight.calculator.card(s, text) } else { .None }
 }
 
+/// Regels die boven alle zoekresultaten horen, omdat `text` ze bij naam noemt.
+pub fn leads(s: redlight.State, text: str) -> Vec<redlight.Row> {
+    if on(s.prefs, .Links) { redlight.links.leads(s, text) } else { [] }
+}
+
 /// Regels onder de zoekresultaten voor `text`.
 pub fn offers(s: redlight.State, text: str) -> Vec<redlight.Row> {
-    if on(s.prefs, .Claude) { [redlight.claude.offer(s.lang, text)] } else { [] }
+    let out: Vec<redlight.Row> = if on(s.prefs, .Links) { redlight.links.offer(s, text) } else { [] }
+    if on(s.prefs, .Claude) { out.push(redlight.claude.offer(s.lang, text)) }
+    out
 }
 
 /// De instellingen van elke plugin.
@@ -96,7 +123,8 @@ pub fn settings(s: redlight.State) -> Vec<redlight.Row> {
             .Clipboard => redlight.clipboard.settings(s)
             .Claude => redlight.claude.settings(s)
             .Windows => redlight.windows.settings(s)
-            .Calculator | .Shots => []
+            .Emoji => redlight.emoji.settings(s)
+            .Calculator | .Shots | .System | .Activity | .Links | .Confetti => []
         }
         for r in move some { out.push(move r) }
     }
@@ -109,7 +137,11 @@ pub fn rows(id: Id, s: redlight.State) -> Vec<redlight.Row> {
         .Clipboard => redlight.clipboard.rows(s)
         .Shots => redlight.shots.rows(s)
         .Windows => redlight.windows.rows(s)
-        .Calculator | .Claude => []
+        .System => redlight.system.rows(s)
+        .Activity => redlight.activity.rows(s)
+        .Links => redlight.links.rows(s)
+        .Emoji => redlight.emoji.rows(s)
+        .Calculator | .Claude | .Confetti => []
     }
 }
 
@@ -119,9 +151,16 @@ pub fn face(id: Id, s: redlight.State) -> redlight.Face {
         .Shots => redlight.shots.face(s)
         .Claude => redlight.claude.face(s)
         .Windows => redlight.windows.face(s)
-        .Calculator => redlight.Face { symbol: "equal", hint: "" }
+        .System => redlight.system.face(s)
+        .Activity => redlight.activity.face(s)
+        .Links => redlight.links.face(s)
+        .Emoji => redlight.emoji.face(s)
+        .Calculator | .Confetti => redlight.Face { symbol: info(id).symbol, hint: "" }
     }
 }
+
+/// De grafieken boven de lijst van een plugin.
+pub fn charts(id: Id, s: redlight.State) -> Vec<redlight.Chart> { if id is .Activity { redlight.activity.charts(s) } else { [] } }
 
 /// De doorlopende tekst op de pagina van een plugin, of `.None` als er een lijst staat.
 pub fn paper(id: Id, s: redlight.State, width: f32) -> Option<redlight.paper.Paper> {
@@ -133,7 +172,7 @@ pub fn peek(s: redlight.State, act: Act) -> Option<redlight.Peek> {
     match act {
         .Clipboard { act: a } => redlight.clipboard.peek(s, a)
         .Shots { act: a } => redlight.shots.peek(a)
-        .Claude { .. } | .Windows { .. } => .None
+        .Claude { .. } | .Windows { .. } | .System { .. } | .Activity { .. } | .Links { .. } | .Emoji { .. } | .Confetti { .. } => .None
     }
 }
 
@@ -146,7 +185,11 @@ pub fn actions(s: redlight.State, act: Option<redlight.Act>) -> Vec<redlight.Act
             .Shots => redlight.shots.actions(s, act)
             .Claude => redlight.claude.actions(s, act)
             .Windows => redlight.windows.actions(s, act)
-            .Calculator => []
+            .System => redlight.system.actions(s, act)
+            .Activity => redlight.activity.actions(s, act)
+            .Links => redlight.links.actions(s, act)
+            .Emoji => redlight.emoji.actions(s, act)
+            .Calculator | .Confetti => []
         }
         for a in move some { out.push(move a) }
     }
@@ -167,6 +210,7 @@ pub fn load(mut s: redlight.State) needs { std.sys.Fs } {
     let dir = redlight.data_dir(s.home)
     s.plugins.clipboard.history = redlight.clipboard.load(dir)
     s.plugins.calculator.rates = redlight.rates.load(dir)
+    s.plugins.emoji.used = redlight.usage.load(dir, redlight.emoji.FILE)
     redlight.claude.sweep(dir)
 }
 
@@ -181,13 +225,19 @@ pub fn stop(id: Id, mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac
     match id {
         .Shots => redlight.shots.stop(mut s)
         .Claude => s.plugins.claude.stop(redlight.data_dir(s.home))
-        .Clipboard | .Calculator | .Windows => {}
+        .Confetti => redlight.confetti.stop(mut s.plugins.confetti)
+        .Activity => redlight.activity.halt(mut s)
+        // Een systeemopdracht die al loopt, mag zijn werk afmaken.
+        .Clipboard | .Calculator | .Windows | .System | .Links | .Emoji => {}
     }
 }
 
 /// De pagina van een plugin komt in beeld.
-pub fn opened(id: Id, mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Md } {
+pub fn opened(id: Id, mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc } {
     if id is .Shots { s.search = redlight.shots.start() }
+    if id is .Emoji { redlight.emoji.opened(mut s) }
+    if id is .Activity { redlight.activity.opened(mut s) }
+    if id is .System { redlight.system.opened(mut s) }
 }
 
 /// Spotlight is klaar met wat een plugin bij `opened` vroeg.
@@ -202,6 +252,11 @@ pub fn run(mut s: redlight.State, act: Act, mut cmds: ui.Cmds<redlight.Msg>) nee
         .Shots { act: a } => redlight.shots.run(mut s, a, mut cmds)
         .Claude { act: a } => redlight.claude.run(mut s, a, mut cmds)
         .Windows { act: a } => redlight.windows.run(mut s, a, mut cmds)
+        .System { act: a } => redlight.system.run(mut s, a, mut cmds)
+        .Activity { act: a } => redlight.activity.run(mut s, a)
+        .Links { act: a } => redlight.links.run(mut s, a, mut cmds)
+        .Emoji { act: a } => redlight.emoji.run(mut s, a, mut cmds)
+        .Confetti { act: a } => redlight.confetti.run(mut s, a)
     }
 }
 
@@ -224,7 +279,10 @@ pub fn pace(id: Id, s: redlight.State) -> u64 {
         .Shots => if s.plugins.shots.job is .Some(_) { 50 } else { 0 }
         .Claude => if s.plugins.claude.busy() { 50 } else { 0 }
         .Calculator => if s.plugins.calculator.task is .Some(_) { 50 } else { 0 }
-        .Clipboard => 0
+        .Confetti => if redlight.confetti.busy(s.plugins.confetti) { 50 } else { 0 }
+        .System => if s.plugins.system.jobs.len() > 0 { 50 } else { 0 }
+        .Activity => redlight.activity.pace(s)
+        .Clipboard | .Links | .Emoji => 0
     }
 }
 
@@ -235,7 +293,10 @@ pub fn beat(id: Id, mut s: redlight.State, mut cmds: ui.Cmds<redlight.Msg>) need
         .Shots => redlight.shots.work(mut s, mut cmds)
         .Claude => redlight.claude.work(mut s)
         .Calculator => redlight.calculator.work(mut s)
-        .Clipboard => {}
+        .Confetti => redlight.confetti.work(mut s.plugins.confetti)
+        .System => redlight.system.work(mut s, mut cmds)
+        .Activity => redlight.activity.work(mut s)
+        .Clipboard | .Links | .Emoji => {}
     }
 }
 
@@ -245,8 +306,10 @@ pub fn settle(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc 
 }
 
 /// Een paar keer per seconde, ook als het paneel dicht is. Waar als het paneel opnieuw getekend moet worden.
-pub fn watch(mut s: redlight.State) -> bool needs { redlight.mac.Cf, redlight.mac.Objc, redlight.mac.Libc, std.sys.Fs } {
-    on(s.prefs, .Clipboard) && redlight.clipboard.watch(mut s)
+pub fn watch(mut s: redlight.State) -> bool needs { redlight.mac.Cf, redlight.mac.Objc, redlight.mac.Libc, std.sys.Fs, std.sys.Clock } {
+    let copied = on(s.prefs, .Clipboard) && redlight.clipboard.watch(mut s)
+    let measured = on(s.prefs, .Activity) && redlight.activity.watch(mut s)
+    copied || measured
 }
 
 /// Redlight zette zelf iets op het klembord; met `keep` mag het in de geschiedenis.
