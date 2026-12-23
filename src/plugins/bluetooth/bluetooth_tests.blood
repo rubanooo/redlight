@@ -1,0 +1,21 @@
+namespace redlight.bluetooth
+
+const TEXT: str = "aan\nAA:1\t0\tHeadphones\tL 80% · R 75%\tAirPods Pro van Test\nBB:2\t1\tKeyboard\t\tToetsenbord\nkapot\n"
+
+test "leest apparaten en zet verbonden bovenaan" {
+    let s = redlight.State { visible: true, page: PAGE }
+    parse(mut s.plugins.bluetooth, TEXT)
+    redlight.refresh(mut s)
+    let titles = [r.title.clone() for r in s.rows]
+    assert titles == ["Toetsenbord", "AirPods Pro van Test", "Bluetooth"]
+    assert s.rows[0].act == act(.Drop { address: "BB:2" }) && s.rows[1].detail == "L 80% · R 75%" && s.rows[1].icon == .Symbol { name: "airpodspro" }
+}
+
+test "een apparaat staat ook bij het zoeken" {
+    let s = redlight.State { visible: true, text: "airp" }
+    parse(mut s.plugins.bluetooth, TEXT)
+    redlight.refresh(mut s)
+    assert s.rows[0].title == "AirPods Pro van Test"
+    s.plugins.bluetooth.on = false
+    assert leads(s, "airp").len() == 0
+}

@@ -1,0 +1,24 @@
+namespace redlight.wifi
+
+fn sample() -> redlight.State {
+    let s = redlight.State { visible: true, page: PAGE }
+    parse(mut s.plugins.wifi, "en0\naan\nThuis\nKantoor 5G\nOud\n")
+    s
+}
+
+test "zonder locatie blijven de bekende netwerken over" {
+    let s = sample()
+    redlight.refresh(mut s)
+    assert s.plugins.wifi.card == "en0" && s.rows[0].title == "Thuis" && s.rows[0].head == "Bekende netwerken" && s.rows.len() == 6
+}
+
+test "het huidige netwerk eerst, dan wat je kent" {
+    let s = sample()
+    s.plugins.wifi.named = true
+    s.plugins.wifi.current = "Thuis"
+    s.plugins.wifi.near = [redlight.mac.Air { name: "Buren", power: -40, locked: true }, redlight.mac.Air { name: "Kantoor 5G", power: -80, locked: true }, redlight.mac.Air { name: "Thuis", power: -70, locked: true }, redlight.mac.Air { name: "Thuis", power: -50, locked: true }, redlight.mac.Air { name: "", power: -30, locked: true }]
+    let names = [n.name.clone() for n in networks(s.plugins.wifi)]
+    assert names == ["Thuis", "Kantoor 5G", "Buren"]
+    redlight.refresh(mut s)
+    assert s.rows[0].kind == "Verbonden" && s.rows[1].kind == "zwak" && s.rows[3].title == "Wifi"
+}

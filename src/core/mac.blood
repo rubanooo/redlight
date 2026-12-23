@@ -34,6 +34,8 @@ pub extern service Cf {
     fn url_from_path(alloc: Option<Ref>, path: Ref, style: i64, is_dir: u8) -> Option<Ref> = "CFURLCreateWithFileSystemPath";
     fn url_from_text(alloc: Option<Ref>, text: Ref, base: Option<Ref>) -> Option<Ref> = "CFURLCreateWithString";
     fn open_url(url: Ref, opened: Option<Ref>) -> i32 = "LSOpenCFURLRef";
+    /// Het bereik als twee losse getallen, zie `Cg.draw`.
+    fn definition(dictionary: Option<Ref>, text: Ref, from: i64, count: i64) -> Option<Ref> = "DCSCopyTextDefinition";
 }
 
 pub extern service Md {
@@ -233,6 +235,38 @@ pub extern service Objc {
 
     @objc_class("NSArray") fn array_class() -> Ref;
     @objc("arrayWithObject:") fn array_of(c: Ref, value: Ref) -> Ref;
+
+    @objc("trashItemAtURL:resultingItemURL:error:") fn trash(fm: Ref, url: Ref, result: Option<Ref>, error: Option<Ref>) -> u8;
+
+    @objc_class("NSTimeZone") fn zone_class() -> Ref;
+    @objc("localTimeZone") fn local_zone(c: Ref) -> Ref;
+    @objc("timeZoneWithName:") fn zone_named(c: Ref, name: Ref) -> Option<Ref>;
+    @objc("secondsFromGMT") fn zone_seconds(zone: Ref) -> i64;
+
+    @objc_class("NSSound") fn sound_class() -> Ref;
+    @objc("soundNamed:") fn sound_named(c: Ref, name: Ref) -> Option<Ref>;
+    @objc("play") fn play(sound: Ref) -> u8;
+
+    @objc_class("CALayer") fn plain_layer_class() -> Ref;
+    @objc_class("CATextLayer") fn text_layer_class() -> Ref;
+    fn set_frame(layer: Ref, selector: Ref, x: f64, y: f64, w: f64, h: f64) = "objc_msgSend";
+    @objc("setString:") fn set_text(layer: Ref, text: Ref);
+    @objc("setForegroundColor:") fn set_ink(layer: Ref, color: Ref);
+    @objc("colorWithWhite:alpha:") fn gray(c: Ref, white: f64, alpha: f64) -> Ref;
+    @objc("CGColor") fn cg_color(color: Ref) -> Ref;
+
+    @objc_class("CWWiFiClient") fn wifi_class() -> Ref;
+    @objc("sharedWiFiClient") fn wifi_client(c: Ref) -> Ref;
+    @objc("interface") fn wifi_card(client: Ref) -> Option<Ref>;
+    @objc("ssid") fn ssid(x: Ref) -> Option<Ref>;
+    @objc("cachedScanResults") fn wifi_near(card: Ref) -> Option<Ref>;
+    @objc("allObjects") fn set_items(set: Ref) -> Ref;
+    @objc("rssiValue") fn wifi_power(network: Ref) -> i64;
+    @objc("supportsSecurity:") fn wifi_secured(network: Ref, kind: i64) -> u8;
+
+    @objc_class("CLLocationManager") fn location_class() -> Ref;
+    @objc("authorizationStatus") fn location_status(manager: Ref) -> i32;
+    @objc("requestWhenInUseAuthorization") fn ask_location(manager: Ref);
 }
 
 /// Een nieuwe CFString; de aanroeper geeft hem vrij.
@@ -657,4 +691,126 @@ pub fn set_login(on: bool) -> bool needs { Objc } {
     defer Objc.pool_pop(pool)
     let item = Objc.login_item(Objc.login_class())
     (if on { Objc.login_on(item, .None) } else { Objc.login_off(item, .None) }) != 0
+}
+
+/// Wat de woordenboeken van macOS over `word` zeggen, of leeg.
+pub fn definition(word: str) -> str needs { Cf } {
+    if word.len() == 0 { return "" }
+    let text = string_create(word)
+    defer Cf.release(text)
+    let found = Cf.definition(.None, text, 0, Cf.string_length(text))
+    let out = string_text(found) ?? ""
+    if found is .Some(r) { Cf.release(r) }
+    out
+}
+
+/// Legt `path` in de prullenmand. Onwaar als macOS dat weigert.
+pub fn trash(path: str) -> bool needs { Cf, Objc } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let text = string_create(path)
+    defer Cf.release(text)
+    let .Some(url) = Cf.url_from_path(.None, text, 0, 0) else { return false }
+    defer Cf.release(url)
+    Objc.trash(Objc.default_manager(Objc.file_manager_class()), url, .None, .None) != 0
+}
+
+/// Hoeveel seconden `name` nu voorloopt op UTC; een lege naam is deze Mac. `.None` als macOS de zone niet kent.
+pub fn zone_offset(name: str) -> Option<i64> needs { Cf, Objc } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    if name.len() == 0 { return .Some(Objc.zone_seconds(Objc.local_zone(Objc.zone_class()))) }
+    let text = string_create(name)
+    defer Cf.release(text)
+    if Objc.zone_named(Objc.zone_class(), text) is .Some(z) { .Some(Objc.zone_seconds(z)) } else { .None }
+}
+
+/// Speelt een geluid van macOS, zoals "Glass".
+pub fn sound(name: str) needs { Cf, Objc } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let text = string_create(name)
+    defer Cf.release(text)
+    if Objc.sound_named(Objc.sound_class(), text) is .Some(s) { let _ = Objc.play(s) }
+}
+
+/// Een melding die boven alles staat zonder de toetsen of de muis te pakken.
+@derive(Copy, Eq)
+pub struct Banner { priv window: Ref, priv plate: Ref, priv text: Ref }
+
+/// Zet `text` rechtsboven in `on`. Sluit af met `banner_over`.
+pub fn banner(on: Rect, text: str) -> Banner needs { Cf, Objc } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let want = text.len().to_f64() * 8.6 + 48.0
+    let w = if want < 200.0 { 200.0 } else if want > 520.0 { 520.0 } else { want }
+    let h: f64 = 56.0
+    let window = Objc.init_window(Objc.alloc(Objc.window_class()), Objc.selector(b"initWithContentRect:styleMask:backing:defer:\0"), on.x + on.w - w - 16.0, on.y + on.h - h - 12.0, w, h, 0, 2, 0)
+    Objc.set_opaque(window, false)
+    Objc.set_background(window, Objc.clear_color(Objc.color_class()))
+    Objc.ignore_mouse(window, true)
+    Objc.set_animation(window, 2)
+    Objc.set_level(window, 25)
+    Objc.set_spaces(window, 1 | 16 | 256)
+    let plate = Objc.init(Objc.alloc(Objc.plain_layer_class()))
+    let frame = Objc.selector(b"setFrame:\0")
+    Objc.set_frame(plate, frame, 0.0, 0.0, w, h)
+    set_number(plate, "cornerRadius", 18.0)
+    Objc.set_background(plate, Objc.cg_color(Objc.gray(Objc.color_class(), 0.09, 0.96)))
+    let label = Objc.init(Objc.alloc(Objc.text_layer_class()))
+    Objc.set_frame(label, frame, 20.0, 17.0, w - 40.0, 22.0)
+    set_number(label, "fontSize", 16.0)
+    set_number(label, "contentsScale", 2.0)
+    let words = string_create(text)
+    defer Cf.release(words)
+    Objc.set_text(label, words)
+    let cut = string_create("end")
+    defer Cf.release(cut)
+    let key = string_create("truncationMode")
+    defer Cf.release(key)
+    Objc.set_path(label, cut, key)
+    Objc.set_ink(label, Objc.cg_color(Objc.gray(Objc.color_class(), 1.0, 0.95)))
+    if Objc.content(window) is .Some(view) {
+        Objc.wants_layer(view, true)
+        if Objc.layer(view) is .Some(layer) { Objc.add_layer(layer, plate); Objc.add_layer(layer, label) }
+    }
+    Objc.order_front(window)
+    Banner { window, plate, text: label }
+}
+
+pub fn banner_over(b: Banner) needs { Cf, Objc } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    Objc.order_out(b.window, .None)
+    Cf.release(b.text)
+    Cf.release(b.plate)
+    Cf.release(b.window)
+}
+
+/// Een wifinetwerk dat de Mac nu hoort. De naam is leeg zolang Redlight de locatie niet mag weten.
+@derive(Eq)
+pub struct Air { pub name: str, pub power: i64, pub locked: bool }
+
+/// Het huidige netwerk, en wat macOS het laatst om zich heen hoorde.
+pub fn air() -> (str, Vec<Air>) needs { Cf, Objc } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let out: Vec<Air> = []
+    let .Some(card) = Objc.wifi_card(Objc.wifi_client(Objc.wifi_class())) else { return ("", out) }
+    let current = string_text(Objc.ssid(card)) ?? ""
+    if Objc.wifi_near(card) is .Some(set) {
+        let list = Objc.set_items(set)
+        for i in 0..Cf.array_count(list) {
+            let n = Cf.array_at(list, i)
+            out.push(Air { name: string_text(Objc.ssid(n)) ?? "", power: Objc.wifi_power(n), locked: Objc.wifi_secured(n, 0) == 0 })
+        }
+    }
+    (current, out)
+}
+
+/// Laat macOS één keer vragen of Redlight de locatie mag weten; daarna doet dit niets meer.
+pub fn ask_location() needs { Objc } {
+    let manager = Objc.init(Objc.alloc(Objc.location_class()))
+    // De vraag verdwijnt als dit object weg is, dus het blijft bestaan zolang Redlight loopt.
+    if Objc.location_status(manager) == 0 { Objc.ask_location(manager) }
 }

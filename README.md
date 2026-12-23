@@ -20,6 +20,8 @@ Ze staan onder Systeeminstellingen › Privacy en beveiliging:
 - **Volledige schijftoegang**: zonder laat macOS bestanden uit onder meer Downloads, Documenten en iCloud Drive weg uit de zoekresultaten.
 - **Automatisering**: voor de prullenmand, schijven uitwerpen, donkere modus, herstarten, uitzetten en uitloggen. macOS vraagt dit de eerste keer zelf.
 - **Schermopname**: om schermafbeeldingen te maken en tekst van het scherm te kopiëren.
+- **Bluetooth**: om apparaten te verbinden en te verbreken. De lijst bekijken kan zonder.
+- **Locatievoorzieningen**: macOS geeft de namen van wifinetwerken alleen aan apps die je locatie mogen weten. Zonder toont Redlight de netwerken die je Mac al kent. De locatie zelf gebruikt Redlight niet.
 
 ## Sneltoetsen
 
@@ -59,6 +61,36 @@ Versleep het paneel aan de bovenbalk of de onderbalk. Stippellijnen tonen het mi
 
 ↩ of → klapt een regel met meer processen uit, ← klapt hem weer in. Zolang er iets openstaat, houdt alles zijn plek. De lijst staat op geheugen; ⌘S wisselt naar processor en terug, ⌘⌫ sluit af en ⌥⌘⌫ forceert, voor de hele groep of één proces; beide vragen het nog een keer. De grafieken lopen op de achtergrond door, de lijst alleen als hij openstaat.
 
+## Opslag
+
+"Opslag bekijken" meet je thuismap en de map Apps, en toont alles van groot naar klein terwijl het meten nog loopt. ↩ of → opent een map, ← of esc gaat terug, ⌘↩ toont hem in Finder en ⌘R meet opnieuw. Onder "Kan weg" staan caches, oude downloads en simulators die niet meer werken.
+
+⌘⌫ legt iets in de prullenmand, na een tweede druk; de ruimte komt pas vrij als je die leegt. Alleen onbruikbare simulators gaan meteen voorgoed weg. Je hoofdmappen, `.ssh` en de meeste mappen in Bibliotheek weigert Redlight weg te gooien.
+
+## Klok
+
+Typ in het zoekveld "timer 10 min pasta", "wekker 7:30" of "tijd in Tokio". De pagina "Klok en timers" toont wat er loopt, een stopwatch en de tijd in 56 steden. Een timer gaat af met een geluid en een melding rechtsboven, ook als het paneel dicht is. Slaapt je Mac, dan gaat hij af zodra die wakker wordt; staat Redlight uit, dan gebeurt dat bij de volgende start.
+
+## Bluetooth en wifi
+
+"Bluetooth bekijken" toont gekoppelde apparaten met hun batterij; ↩ verbindt of verbreekt. "Wifi bekijken" toont netwerken; ↩ wisselt. Voor een nieuw netwerk met wachtwoord opent Redlight de wifi-instellingen van macOS.
+
+## Kleuren
+
+"Kleur van het scherm pakken" opent de loep van macOS en zet de kleur als hex op je klembord. Eerdere kleuren blijven bewaard; ⌘↩ kopieert RGB en ⌘L HSL. Typ je een kleur zoals `#FF453A`, dan zie je hem in alle drie de schrijfwijzen.
+
+## Woordenboek
+
+"betekenis fiets" of "define house" zoekt een woord op in de woordenboeken van macOS. Welke dat zijn, kies je in de app Woordenboek.
+
+## Over deze Mac
+
+Model, chip, geheugen, serienummer, accuconditie en IP-adres; ↩ kopieert. Alles komt van je Mac zelf.
+
+## Poorten
+
+"Open poorten bekijken" of "poort 3000" toont welk programma waar luistert. ↩ sluit het af na een tweede druk; stopt het niet, dan kun je het daarna forceren. ⌘↩ opent de poort in je browser.
+
 ## Snelkoppelingen
 
 `gh redlight` zoekt op GitHub, `g` op Google, `yt` op YouTube en `gm` op Google Maps. Het zoekwoord alleen opent de site, behalve als het één letter is. Onder andere zoekresultaten staat altijd de eerste zoeklink, standaard Google.
@@ -88,7 +120,7 @@ Dit werkt via [Claude Code](https://claude.com/claude-code) op je Mac, met de lo
 De code staat in `src/` en bestaat uit twee delen:
 
 - `core/` is de kern: paneel, zoeken naar apps en bestanden, sneltoetsen, instellingen en voorbeeld. De kern kent geen enkele plugin bij naam.
-- `plugins/` heeft een map per plugin: `clipboard`, `calculator`, `shots`, `windows`, `claude`, `system`, `activity`, `links`, `emoji` en `confetti`. Elke plugin is bij Instellingen › Plugins uit te zetten; zijn opdrachten, sneltoetsen en instellingen verdwijnen dan mee.
+- `plugins/` heeft een map per plugin: `clipboard`, `calculator`, `shots`, `windows`, `claude`, `system`, `activity`, `links`, `emoji`, `confetti`, `storage`, `clock`, `bluetooth`, `wifi`, `color`, `dictionary`, `about` en `ports`. Elke plugin is bij Instellingen › Plugins uit te zetten; zijn opdrachten, sneltoetsen en instellingen verdwijnen dan mee.
 
 Een plugin beschrijft wat er moet staan (regels, een kaart, een voorbeeld, knoppen, instellingen) met de typen uit `core/contract.blood`; de kern tekent en bedient het. Een nieuwe plugin krijgt een eigen map en een regel in `plugins/plugins.blood`. Plugins worden meegebouwd en zijn niet los te installeren.
 

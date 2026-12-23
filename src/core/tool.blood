@@ -1,0 +1,55 @@
+/// Een opdrachtregelprogramma op de achtergrond waarvan we de uitvoer willen lezen.
+namespace redlight.tool
+
+pub struct Tool { task: Option<redlight.media.Task> = .None, dir: str = "", name: str = "" }
+
+/// Wat een programma schreef, en of het zonder fout eindigde.
+pub struct Output { pub ok: bool, pub text: str }
+
+pub fn Tool.busy(t: Tool) -> bool { t.task is .Some(_) }
+
+/// Start `script` in de shell; `args` heten daar `$1`, `$2` en verder. Plak nooit tekst van buiten in
+/// `script` zelf: die zou de shell dan uitvoeren. `name` is een eigen bestand in `dir` voor de uitvoer.
+pub fn Tool.start(mut t: Tool, dir: str, name: str, script: str, args: Vec<str>) needs { redlight.mac.Cf, redlight.mac.Objc } {
+    t.stop()
+    let all: Vec<str> = ["-c", "exec > \"$0\" 2>/dev/null; $script", "$dir/$name"]
+    for a in args { all.push(a.clone()) }
+    t.dir = dir.clone()
+    t.name = name.clone()
+    t.task = .Some(redlight.media.launch("/bin/sh", all))
+}
+
+/// De uitvoer zodra het programma klaar is, één keer.
+pub fn Tool.take(mut t: Tool) -> Option<Output> needs { redlight.mac.Cf, redlight.mac.Objc, std.sys.Fs } {
+    let .Some(task) = t.task else { return .None }
+    if !task.done() { return .None }
+    let ok = task.worked()
+    task.forget()
+    t.task = .None
+    let text = redlight.disk.read(t.dir, t.name) ?? ""
+    let _ = redlight.disk.remove("${t.dir}/${t.name}")
+    .Some(Output { ok, text })
+}
+
+pub fn Tool.stop(mut t: Tool) needs { redlight.mac.Cf, redlight.mac.Objc } {
+    if t.task is .Some(task) { task.forget() }
+    t.task = .None
+}
+
+/// De regels van `text`, elk verdeeld bij de tabs.
+pub fn cells(text: str) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    for line in std.text.split(text, "\n") { if line.len() > 0 { out.push(std.text.split(line, "\t")) } }
+    out
+}
+
+/// Het getal waar `text` mee begint, na eventuele spaties.
+pub fn number(text: str) -> u64 {
+    let x: u64 = 0
+    let any = false
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b >= '0' && b <= '9' { x = x * 10 + (b - '0').to_u64(); any = true } else if any || b != ' ' { break }
+    }
+    x
+}

@@ -1,0 +1,198 @@
+/// Kleurenmeter als plugin: pak een kleur van het scherm, en vind eerdere kleuren terug.
+namespace redlight.color
+
+@derive(std.Json)
+pub struct Saved { pub list: Vec<u32> = [] }
+
+pub struct Data {
+    /// De nieuwste eerst, als 0xRRGGBB.
+    pub list: Vec<u32> = []
+    job: redlight.tool.Tool = redlight.tool.Tool {}
+}
+
+@derive(Copy, Eq)
+pub enum Act { Pick, Forget { color: u32 } }
+
+const PAGE: redlight.Page = .Plugin { id: .Color }
+const FILE: str = "kleuren.json"
+const MOST: u64 = 60
+const DIGITS: str = "0123456789ABCDEF"
+
+/// De loep van macOS zelf; die heeft geen toestemming voor schermopname nodig. Hij antwoordt via een blok,
+/// en dat kan JavaScript voor Automation wel maken en Blood 0.0.19 niet. Na twee minuten geven we het op.
+const LOUPE: str = "exec /usr/bin/osascript -l JavaScript -e 'ObjC.import(\"AppKit\"); $.NSApplication.sharedApplication.setActivationPolicy(1); var out = \"\", done = false, end = Date.now() + 120000, loupe = $.NSColorSampler.alloc.init; loupe.showSamplerWithSelectionHandler(function (c) { if (c && !c.isNil()) { var x = c.colorUsingColorSpace($.NSColorSpace.sRGBColorSpace); out = [x.redComponent, x.greenComponent, x.blueComponent].map(function (v) { return Math.round(Math.max(0, Math.min(1, v)) * 255) }).join(\"\\t\") } done = true }); while (!done && Date.now() < end) $.NSRunLoop.currentRunLoop.runModeBeforeDate($.NSDefaultRunLoopMode, $.NSDate.dateWithTimeIntervalSinceNow(0.05)); out'"
+
+fn act(a: Act) -> redlight.Act { .Plugin { act: .Color { act: a } } }
+
+pub fn info() -> redlight.plugins.Info {
+    redlight.plugins.Info {
+        key: "color", symbol: "eyedropper", name: redlight.lang.Name { nl: "Kleurenmeter", en: "Color Picker" }
+        about: redlight.lang.Name { nl: "een kleur van het scherm kopiëren", en: "copy a color from the screen" }
+    }
+}
+
+pub fn commands() -> Vec<redlight.keys.Command> {
+    [
+        redlight.keys.Command { id: "color-pick", title: "Kleur van het scherm pakken", en: "Pick Color from Screen", symbol: "eyedropper", act: act(.Pick), also: "kleurenmeter|pipet|color meter|eyedropper|hex|rgb" }
+        redlight.keys.Command { id: "colors", title: "Eerdere kleuren", en: "Recent Colors", symbol: "paintpalette", act: .Toggle { page: PAGE }, also: "kleuren|palet|palette|hex|rgb" }
+    ]
+}
+
+fn parts(c: u32) -> (u32, u32, u32) { (c / 65536 % 256, c / 256 % 256, c % 256) }
+
+pub fn hex(c: u32) -> str {
+    let out = "#"
+    for step in [1048576u32, 65536, 4096, 256, 16, 1] { let i = (c / step % 16).to_u64(); out.push(DIGITS[i..i + 1]) }
+    out
+}
+
+pub fn rgb(c: u32) -> str { let (r, g, b) = parts(c); "rgb($r, $g, $b)" }
+
+pub fn hsl(c: u32) -> str {
+    let (ri, gi, bi) = parts(c)
+    let (r, g, b) = (ri.to_f64() / 255.0, gi.to_f64() / 255.0, bi.to_f64() / 255.0)
+    let high = if r >= g && r >= b { r } else if g >= b { g } else { b }
+    let low = if r <= g && r <= b { r } else if g <= b { g } else { b }
+    let light = (high + low) / 2.0
+    let span = high - low
+    let (hue, sat): (f64, f64) = (0.0, 0.0)
+    if span > 0.0 {
+        sat = span / (1.0 - std.f64.abs(2.0 * light - 1.0))
+        hue = if high == r { (g - b) / span } else if high == g { (b - r) / span + 2.0 } else { (r - g) / span + 4.0 }
+        if hue < 0.0 { hue += 6.0 }
+    }
+    "hsl(${std.f64.round(hue * 60.0).to_u64() % 360}, ${std.f64.round(sat * 100.0).to_u64()}%, ${std.f64.round(light * 100.0).to_u64()}%)"
+}
+
+fn digit(b: u8) -> Option<u32> {
+    if b >= '0' && b <= '9' { .Some((b - '0').to_u32()) } else if b >= 'a' && b <= 'f' { .Some((b - 'a').to_u32() + 10) } else { .None }
+}
+
+/// Leest "#ff8800", "#f80" of "rgb(255, 136, 0)".
+pub fn read(text: str) -> Option<u32> {
+    let t = std.text.lower(std.text.trim(text))
+    if t.starts_with("#") {
+        if t.len() != 7 && t.len() != 4 { return .None }
+        let c: u32 = 0
+        for i in 1..t.len() {
+            let .Some(d) = digit(t.byte(i)) else { return .None }
+            c = c * 16 + d
+            if t.len() == 4 { c = c * 16 + d }
+        }
+        return .Some(c)
+    }
+    if !t.starts_with("rgb(") || !t.ends_with(")") { return .None }
+    let list = std.text.split(t[4..t.len() - 1].clone(), ",")
+    if list.len() != 3 { return .None }
+    let c: u32 = 0
+    for x in list {
+        let one = std.text.trim(x)
+        if one.len() == 0 || one.len() > 3 { return .None }
+        for i in 0..one.len() { if one.byte(i) < '0' || one.byte(i) > '9' { return .None } }
+        let n = redlight.tool.number(one)
+        if n > 255 { return .None }
+        c = c * 256 + n.to_u32()
+    }
+    .Some(c)
+}
+
+fn color_row(c: u32) -> redlight.Row {
+    redlight.Row { icon: .Swatch { color: c }, title: hex(c), detail: rgb(c), kind: hsl(c), act: .Copy { text: hex(c) }, key: "kleur ${hex(c)}" }
+}
+
+/// Bovenaan de zoekresultaten: een getypte kleur in de drie schrijfwijzen.
+pub fn leads(text: str) -> Vec<redlight.Row> {
+    let .Some(c) = read(text) else { return [] }
+    [redlight.Row { icon: .Swatch { color: c }, title: x.clone(), detail: "", kind: "", act: .Copy { text: x.clone() }, key: "kleur $x" } for x in [hex(c), rgb(c), hsl(c)]]
+}
+
+pub fn rows(s: redlight.State) -> Vec<redlight.Row> {
+    let l = s.lang
+    let typed = std.text.lower(std.text.trim(s.text))
+    if read(typed) is .Some(_) { return leads(typed) }
+    let out: Vec<redlight.Row> = []
+    if typed.len() == 0 { out.push(redlight.Row { icon: .Symbol { name: "eyedropper" }, title: l.say("Kleur van het scherm pakken", "Pick Color from Screen"), detail: "", kind: "", act: act(.Pick) }) }
+    for c in s.plugins.color.list { if std.text.lower("${hex(c)} ${rgb(c)}").contains(typed) { out.push(color_row(c)) } }
+    out
+}
+
+pub fn face(s: redlight.State) -> redlight.Face {
+    redlight.Face { symbol: "eyedropper", hint: s.lang.say("Zoek of typ een kleur, zoals #FF453A…", "Search or type a color, like #FF453A…"), empty: s.lang.say("Geen kleur gevonden", "No color found") }
+}
+
+fn also(title: str, caps: Vec<str>, key: ui.KeyIn, a: redlight.Act) -> redlight.Action {
+    redlight.Action { title: title.clone(), caps: caps.clone(), key, mods: ui.Mods { cmd: true }, msg: .Run { act: a.clone() } }
+}
+
+pub fn actions(s: redlight.State, chosen: Option<redlight.Act>) -> Vec<redlight.Action> {
+    let l = s.lang
+    if s.page != PAGE { return [] }
+    if chosen is .Some(.Plugin { act: .Color { act: .Pick } }) { return [redlight.enter_action(l.say("Pakken", "Pick"))] }
+    let .Some(.Copy { text }) = chosen else { return [] }
+    let main = redlight.enter_action(l.say("Kopieer", "Copy"))
+    // Alleen bij een regel met een eerdere kleur; een getypte kleur heeft elke schrijfwijze al als regel.
+    if read(s.text) is .Some(_) { return [main] }
+    let .Some(c) = read(text) else { return [main] }
+    [
+        also(l.say("Verwijderen", "Delete"), ["⌘", "⌫"], .Backspace, act(.Forget { color: c }))
+        also("HSL", ["⌘", "L"], .Char { ch: 'l' }, .Copy { text: hsl(c) })
+        also("RGB", ["⌘", "↩"], .Enter, .Copy { text: rgb(c) })
+        main
+    ]
+}
+
+pub fn load(dir: str) -> Data needs { std.sys.Fs } {
+    let old = try { std.json.decode<Saved>(redlight.disk.read(dir, FILE) ?? "{}")? } catch { std.json.Bad { .. } => Saved {} }
+    Data { list: old.list.clone() }
+}
+
+fn keep(mut s: redlight.State) needs { std.sys.Fs } {
+    if !redlight.disk.write(redlight.data_dir(s.home), FILE, std.json.encode(Saved { list: s.plugins.color.list.clone() })) { s.note = s.lang.say("Bewaren is mislukt", "Saving failed") }
+}
+
+/// Zet `c` vooraan; een kleur staat er maar één keer.
+pub fn add(mut d: Data, c: u32) {
+    let list: Vec<u32> = [c]
+    for x in d.list { if x != c && list.len() < MOST { list.push(x) } }
+    d.list = list
+}
+
+pub fn run(mut s: redlight.State, a: Act) needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc, std.sys.Fs } {
+    match a {
+        .Pick => {
+            if s.plugins.color.job.busy() { return }
+            redlight.hide(mut s)
+            let _ = redlight.disk.folder(redlight.data_dir(s.home))
+            s.plugins.color.job.start(redlight.data_dir(s.home), "kleur.txt", LOUPE, [])
+        }
+        .Forget { color } => {
+            s.plugins.color.list = [x for x in s.plugins.color.list if x != color]
+            keep(mut s)
+            redlight.refresh(mut s)
+        }
+    }
+}
+
+/// Zolang de loep in beeld is.
+pub fn pace(s: redlight.State) -> u64 { if s.plugins.color.job.busy() { 50 } else { 0 } }
+
+pub fn work(mut s: redlight.State, mut cmds: ui.Cmds<redlight.Msg>) needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc, std.sys.Fs, std.sys.Clock } {
+    let .Some(o) = s.plugins.color.job.take() else { return }
+    let v = redlight.tool.cells(o.text)
+    if !o.ok {
+        redlight.show(mut s, PAGE, mut cmds)
+        s.note = s.lang.say("De loep van macOS startte niet", "The macOS loupe did not start")
+        return
+    }
+    // Zonder kleur is er op esc gedrukt.
+    if v.len() == 0 || v[0].len() != 3 { return }
+    let c = (redlight.tool.number(v[0][0]) * 65536 + redlight.tool.number(v[0][1]) * 256 + redlight.tool.number(v[0][2])).to_u32()
+    add(mut s.plugins.color, c)
+    keep(mut s)
+    let entry = redlight.board.Entry { text: hex(c), app: "Redlight" }
+    let ok = redlight.copy(mut s, entry)
+    if ok { let _ = redlight.plugins.copied(mut s, move entry, false) }
+    redlight.show(mut s, PAGE, mut cmds)
+    redlight.choose(mut s, .Copy { text: hex(c) })
+    s.note = if ok { s.lang.say("${hex(c)} gekopieerd", "${hex(c)} copied") } else { s.lang.say("Kopiëren is mislukt", "Copying failed") }
+}

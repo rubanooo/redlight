@@ -1,0 +1,112 @@
+/// Woordenboek als plugin: de betekenis van een woord, uit de woordenboeken van macOS.
+namespace redlight.dictionary
+
+pub struct Data {
+    /// Het woord dat opgezocht is, en wat er staat; leeg als het nergens in voorkomt.
+    pub word: str = ""
+    pub text: str = ""
+}
+
+@derive(Eq)
+pub enum Act { Look { word: str }, Copy, App }
+
+const PAGE: redlight.Page = .Plugin { id: .Dictionary }
+
+fn act(a: Act) -> redlight.Act { .Plugin { act: .Dictionary { act: a.clone() } } }
+
+pub fn info() -> redlight.plugins.Info {
+    redlight.plugins.Info {
+        key: "dictionary", symbol: "character.book.closed", name: redlight.lang.Name { nl: "Woordenboek", en: "Dictionary" }
+        about: redlight.lang.Name { nl: "wat een woord betekent", en: "what a word means" }
+    }
+}
+
+pub fn commands() -> Vec<redlight.keys.Command> {
+    [redlight.keys.Command { id: "dictionary", title: "Woord opzoeken", en: "Look Up Word", symbol: "character.book.closed", act: .Toggle { page: PAGE }, also: "woordenboek|dictionary|betekenis|definitie|define|definition|synoniem|spelling" }]
+}
+
+/// Bovenaan de zoekresultaten: "betekenis fiets" of "define house".
+pub fn leads(s: redlight.State, text: str) -> Vec<redlight.Row> {
+    let t = std.text.trim(text)
+    let low = std.text.lower(t)
+    for start in ["betekenis van ", "betekenis ", "definitie ", "define ", "meaning of "] {
+        if !low.starts_with(start) || low.len() != t.len() { continue }
+        let word = std.text.trim(t[start.len()..t.len()])
+        if word.len() == 0 { return [] }
+        return [redlight.Row { icon: .Symbol { name: "character.book.closed" }, title: s.lang.say("Betekenis van “$word”", "Meaning of “$word”"), detail: "", kind: s.lang.say("Woordenboek", "Dictionary"), act: act(.Look { word }), key: "betekenis" }]
+    }
+    []
+}
+
+/// macOS geeft alles achter elkaar; elke betekenis en elk onderdeel krijgt een eigen regel.
+pub fn laid_out(text: str) -> str {
+    let out: str = ""
+    let next: u64 = 1
+    let fresh = true
+    for w in std.text.split(text, " ") {
+        if w.len() == 0 { continue }
+        let count = w == "$next"
+        if count { next += 1 }
+        let part = false
+        for name in ["ORIGIN", "PHRASES", "DERIVATIVES", "PHRASAL", "USAGE"] { if w == name { part = true } }
+        // Na een kopje begint het tellen opnieuw.
+        if part { next = 1 }
+        if (count || part || w == "•") && !fresh { out.push(if w == "•" { "\n" } else { "\n\n" }) } else if !fresh { out.push(" ") }
+        out.push(w)
+        fresh = false
+    }
+    out
+}
+
+fn typed(s: redlight.State) -> str { std.text.trim(s.text) }
+
+pub fn paper(s: redlight.State, width: f32) -> redlight.paper.Paper {
+    let word = typed(s)
+    let l = s.lang
+    if word.len() == 0 { return redlight.paper.Paper { hint: l.say("Typ een woord. Welke woordenboeken meedoen, kies je in de app Woordenboek.", "Type a word. Choose which dictionaries are used in the Dictionary app.") } }
+    let d = s.plugins.dictionary
+    // Het vorige woord blijft staan tot het nieuwe er is, zodat het niet knippert.
+    if d.text.len() == 0 { return redlight.paper.Paper { hint: if d.word == word { l.say("“$word” staat niet in je woordenboeken", "“$word” is not in your dictionaries") } else { " " } } }
+    redlight.paper.Paper { key: "woord", title: d.word.clone(), lines: redlight.paper.wrap(laid_out(d.text), width) }
+}
+
+pub fn face(s: redlight.State) -> redlight.Face { redlight.Face { symbol: "character.book.closed", hint: s.lang.say("Welk woord…", "Which word…") } }
+
+pub fn actions(s: redlight.State, chosen: Option<redlight.Act>) -> Vec<redlight.Action> {
+    let l = s.lang
+    if chosen is .Some(.Plugin { act: .Dictionary { .. } }) { return [redlight.enter_action(l.say("Opzoeken", "Look Up"))] }
+    if s.page != PAGE || s.plugins.dictionary.text.len() == 0 || typed(s).len() == 0 { return [] }
+    [
+        redlight.Action { title: l.say("Kopieer", "Copy"), caps: ["⌘", "↩"], key: .Enter, mods: ui.Mods { cmd: true }, msg: .Run { act: act(.Copy) } }
+        redlight.enter_action(l.say("Open in Woordenboek", "Open in Dictionary"))
+    ]
+}
+
+pub fn opened(mut s: redlight.State) { s.plugins.dictionary = Data {} }
+
+pub fn run(mut s: redlight.State, a: Act, mut cmds: ui.Cmds<redlight.Msg>) needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc, redlight.mac.Ax, redlight.mac.Libc, std.sys.Fs, std.sys.Clock } {
+    match a {
+        .Look { word } => {
+            redlight.show(mut s, PAGE, mut cmds)
+            s.text = word.clone()
+            look(mut s)
+        }
+        .Copy => redlight.run(mut s, .Copy { text: laid_out(s.plugins.dictionary.text) }, mut cmds)
+        .App => redlight.run(mut s, .Link { url: "dict://${redlight.links.encoded(typed(s))}" }, mut cmds)
+    }
+}
+
+pub fn enter(mut s: redlight.State, mut cmds: ui.Cmds<redlight.Msg>) needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc, redlight.mac.Ax, redlight.mac.Libc, std.sys.Fs, std.sys.Clock } {
+    if typed(s).len() > 0 { run(mut s, .App, mut cmds) }
+}
+
+fn look(mut s: redlight.State) needs { redlight.mac.Cf } {
+    let word = typed(s)
+    s.plugins.dictionary = Data { text: redlight.mac.definition(word), word }
+    redlight.rewind(mut s)
+    redlight.refresh(mut s)
+}
+
+pub fn pace(s: redlight.State) -> u64 { if s.visible && s.page == PAGE && typed(s) != s.plugins.dictionary.word { 60 } else { 0 } }
+
+pub fn work(mut s: redlight.State) needs { redlight.mac.Cf } { if pace(s) > 0 { look(mut s) } }

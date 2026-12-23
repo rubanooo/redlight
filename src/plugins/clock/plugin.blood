@@ -1,0 +1,338 @@
+/// Klok als plugin: timers, wekkers, een stopwatch en hoe laat het elders is.
+namespace redlight.clock
+
+@derive(Eq, Show, std.Json)
+pub struct Timer {
+    /// Wanneer hij afgaat, in seconden sinds 1970.
+    pub ends: i64
+    pub name: str
+    pub wake: bool = false
+}
+
+@derive(std.Json)
+pub struct Saved { pub timers: Vec<Timer> = [], pub since: i64 = 0, pub ran: i64 = 0 }
+
+pub struct Data {
+    pub timers: Vec<Timer> = []
+    /// De stopwatch: sinds wanneer hij loopt (0 is stil), en wat er daarvoor al op stond. In seconden.
+    pub since: i64 = 0
+    pub ran: i64 = 0
+    /// Hoeveel seconden elke stad voorloopt op UTC, en deze Mac. Leeg tot de eerste meting.
+    pub zones: Vec<i64> = []
+    pub here: i64 = 0
+    zoned: i64 = 0
+    /// Wat er nu afgaat, en hoe vaak het geluid al klonk.
+    banner: Option<redlight.mac.Banner> = .None
+    rung: u64 = 0
+    next: i64 = 0
+}
+
+@derive(Eq)
+pub enum Act {
+    Start { ends: i64, seconds: i64, name: str, wake: bool }
+    Stop { ends: i64, name: str }
+    Watch
+    Reset
+}
+
+const PAGE: redlight.Page = .Plugin { id: .Clock }
+const FILE: str = "klok.json"
+const DAY: i64 = 86_400
+/// Zo vaak klinkt het geluid, om de twee seconden.
+const RINGS: u64 = 5
+
+fn act(a: Act) -> redlight.Act { .Plugin { act: .Clock { act: a.clone() } } }
+
+pub fn info() -> redlight.plugins.Info {
+    redlight.plugins.Info {
+        key: "clock", symbol: "clock", name: redlight.lang.Name { nl: "Klok", en: "Clock" }
+        about: redlight.lang.Name { nl: "timers, wekker, stopwatch en wereldtijd", en: "timers, alarm, stopwatch and world time" }
+    }
+}
+
+pub fn commands() -> Vec<redlight.keys.Command> {
+    [redlight.keys.Command { id: "clock", title: "Klok en timers", en: "Clock and Timers", symbol: "clock", act: .Toggle { page: PAGE }, also: "timer|wekker|alarm|stopwatch|wereldklok|world clock|tijdzone|time zone|kookwekker" }]
+}
+
+/// Rekent met dagen die ook voor 1970 kloppen.
+fn mod_day(x: i64) -> i64 { let r = x % DAY; if r < 0 { r + DAY } else { r } }
+
+fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// "15:07", voor een plek die `zone` seconden voorloopt op UTC.
+pub fn hours(at: i64, zone: i64) -> str { let s = mod_day(at + zone); "${s / 3600}:${two(s / 60 % 60)}" }
+
+/// "4:59" of "1:04:59".
+pub fn left(seconds: i64) -> str {
+    let s = if seconds > 0 { seconds } else { 0 }
+    if s >= 3600 { "${s / 3600}:${two(s / 60 % 60)}:${two(s % 60)}" } else { "${s / 60}:${two(s % 60)}" }
+}
+
+fn long(l: redlight.lang.Lang, seconds: i64) -> str {
+    let out: Vec<str> = []
+    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60)
+    if h > 0 { out.push(l.say("$h uur", if h == 1 { "1 hour" } else { "$h hours" })) }
+    if m > 0 { out.push(l.say(if m == 1 { "1 minuut" } else { "$m minuten" }, if m == 1 { "1 minute" } else { "$m minutes" })) }
+    if s > 0 { out.push(l.say(if s == 1 { "1 seconde" } else { "$s seconden" }, if s == 1 { "1 second" } else { "$s seconds" })) }
+    std.text.join(out, " ")
+}
+
+fn whole(text: str) -> Option<i64> {
+    if text.len() == 0 || text.len() > 5 { return .None }
+    for i in 0..text.len() { let b = text.byte(i); if b < '0' || b > '9' { return .None } }
+    .Some(redlight.tool.number(text).to_i64())
+}
+
+fn unit(text: str) -> i64 {
+    for u in ["s", "sec", "secs", "seconde", "seconden", "second", "seconds"] { if u == text { return 1 } }
+    for u in ["m", "min", "mins", "minuut", "minuten", "minute", "minutes"] { if u == text { return 60 } }
+    for u in ["u", "h", "uur", "uren", "hour", "hours", "hr"] { if u == text { return 3600 } }
+    0
+}
+
+/// Leest "10", "10 min", "1u30", "1,5 uur" of "5:00" aan het begin van `words`. Geeft de seconden en hoeveel woorden dat waren.
+pub fn length(words: Vec<str>) -> Option<(i64, u64)> {
+    let total: i64 = 0
+    let used: u64 = 0
+    // Een los getal zonder eenheid zijn minuten.
+    let bare = false
+    while used < words.len() {
+        let w = std.text.lower(words[used])
+        let parts = std.text.split(w, ":")
+        if used == 0 && parts.len() == 2 {
+            let .Some(m) = whole(parts[0]) else { return .None }
+            let .Some(s) = whole(parts[1]) else { return .None }
+            return if m * 60 + s > 0 { .Some((m * 60 + s, 1)) } else { .None }
+        }
+        // Cijfers en letters om en om: "1u30m".
+        let i: u64 = 0
+        let sum: i64 = 0
+        let last: i64 = 0
+        let open = false
+        while i < w.len() {
+            let from = i
+            while i < w.len() && w.byte(i) >= '0' && w.byte(i) <= '9' { i += 1 }
+            let n = whole(w[from..i]) ?? -1
+            if n < 0 { sum = -1; break }
+            let half = i + 1 < w.len() && (w.byte(i) == ',' || w.byte(i) == '.') && w.byte(i + 1) == '5'
+            if half { i += 2 }
+            let start = i
+            while i < w.len() && (w.byte(i) < '0' || w.byte(i) > '9') { i += 1 }
+            let name = w[start..i].clone()
+            let size = unit(name)
+            if size == 0 && name.len() == 0 {
+                // "1u30" zijn minuten na de uren; anders staat de eenheid in het volgende woord.
+                if last == 3600 { size = 60 } else {
+                    let after = if used + 1 < words.len() { unit(std.text.lower(words[used + 1])) } else { 0 }
+                    if after > 0 { size = after; used += 1 } else { size = 60; open = true }
+                }
+            }
+            if size == 0 { sum = -1; break }
+            sum += n * size + if half { size / 2 } else { 0 }
+            last = size
+        }
+        if sum < 0 { break }
+        if open && total > 0 { break }
+        total += sum
+        used += 1
+        if open { bare = true; break }
+    }
+    let _ = bare
+    // Langer dan een week is vast geen timer.
+    if total <= 0 || total > 7 * DAY || used == 0 { .None } else { .Some((total, used)) }
+}
+
+/// "7:30" als seconden na middernacht; "7" is zeven uur.
+fn moment(text: str) -> Option<i64> {
+    let parts = std.text.split(std.text.replace(text, ".", ":"), ":")
+    if parts.len() > 2 { return .None }
+    let .Some(h) = whole(parts[0]) else { return .None }
+    let m = if parts.len() == 2 { if parts[1].len() != 2 { return .None }; whole(parts[1]) ?? 60 } else { 0 }
+    if h > 23 || m > 59 { .None } else { .Some(h * 3600 + m * 60) }
+}
+
+fn pieces(text: str) -> Vec<str> { [w.clone() for w in std.text.split(text, " ") if w.len() > 0] }
+
+fn timer_row(s: redlight.State, words: Vec<str>) -> Option<redlight.Row> {
+    let .Some(found) = length(words) else { return .None }
+    let name = std.text.join(words.slice(found.1, words.len()), " ")
+    let title = s.lang.say("Timer van ${long(s.lang, found.0)}", "Timer for ${long(s.lang, found.0)}")
+    .Some(redlight.Row { icon: .Symbol { name: "timer" }, title, detail: name.clone(), kind: s.lang.say("Starten", "Start"), act: act(.Start { ends: 0, seconds: found.0, name, wake: false }), key: "nieuwe timer" })
+}
+
+fn wake_row(s: redlight.State, words: Vec<str>) -> Option<redlight.Row> {
+    // "wekker om 7:30"
+    let from: u64 = if words.len() > 1 && (words[0] == "om" || words[0] == "at") { 1 } else { 0 }
+    if from >= words.len() { return .None }
+    let .Some(at) = moment(words[from]) else { return .None }
+    let now = mod_day(s.now + s.plugins.clock.here)
+    let wait = at - now
+    let next_day = wait <= 0
+    if next_day { wait += DAY }
+    let name = std.text.join(words.slice(from + 1, words.len()), " ")
+    let clock = "${at / 3600}:${two(at / 60 % 60)}"
+    .Some(redlight.Row {
+        icon: .Symbol { name: "alarm" }, title: s.lang.say("Wekker om $clock", "Alarm at $clock"), detail: if name.len() > 0 { name.clone() } else if next_day { s.lang.say("morgen", "tomorrow") } else { s.lang.say("vandaag", "today") }
+        kind: s.lang.say("Zetten", "Set"), act: act(.Start { ends: s.now + wait, seconds: 0, name, wake: true }), key: "nieuwe wekker"
+    })
+}
+
+fn city_row(s: redlight.State, ix: u64) -> redlight.Row {
+    let d = s.plugins.clock
+    let l = s.lang
+    let zone = d.zones[ix]
+    let clock = hours(s.now, zone)
+    let ahead = zone - d.here
+    let days = (s.now + zone + 1000 * DAY) / DAY - (s.now + d.here + 1000 * DAY) / DAY
+    let day = if days > 0 { l.say("morgen · ", "tomorrow · ") } else if days < 0 { l.say("gisteren · ", "yesterday · ") } else { "" }
+    let size = if ahead < 0 { 0 - ahead } else { ahead }
+    let gap = if size % 3600 == 0 { "${size / 3600}" } else { "${size / 3600}:${two(size / 60 % 60)}" }
+    let detail = if ahead == 0 { l.say("zelfde tijd als hier", "same time as here") } else if ahead > 0 { l.say("$day$gap uur later", "$day${gap}h ahead") } else { l.say("$day$gap uur vroeger", "$day${gap}h behind") }
+    let name = l.say(CITIES[ix].0, CITIES[ix].1)
+    redlight.Row { icon: .Symbol { name: if mod_day(s.now + zone) >= 7 * 3600 && mod_day(s.now + zone) < 19 * 3600 { "sun.max" } else { "moon" } }, title: name.clone(), detail, kind: clock.clone(), act: .Copy { text: clock }, key: "stad $name" }
+}
+
+fn cities(s: redlight.State, typed: str) -> Vec<redlight.Row> {
+    let out: Vec<redlight.Row> = []
+    if s.plugins.clock.zones.len() != CITIES.len { return out }
+    for ix in 0..CITIES.len {
+        if typed.len() == 0 && ix >= FIRST { break }
+        if std.text.lower("${CITIES[ix].0} ${CITIES[ix].1}").contains(typed) { out.push(city_row(s, ix)) }
+    }
+    out
+}
+
+/// Bovenaan de zoekresultaten: "timer 10 min", "wekker 7:30" en "tijd in tokio".
+pub fn leads(s: redlight.State, text: str) -> Vec<redlight.Row> {
+    let words = pieces(text)
+    if words.len() < 2 { return [] }
+    let first = std.text.lower(words[0])
+    let rest = words.slice(1, words.len())
+    if first == "timer" || first == "kookwekker" { return if timer_row(s, rest) is .Some(r) { [r] } else { [] } }
+    if first == "wekker" || first == "alarm" { return if wake_row(s, rest) is .Some(r) { [r] } else { [] } }
+    if first != "tijd" && first != "time" { return [] }
+    if rest.len() > 1 && (rest[0] == "in") { rest = rest.slice(1, rest.len()) }
+    let typed = std.text.lower(std.text.join(rest, " "))
+    if typed.len() < 2 { return [] }
+    let list = cities(s, typed)
+    if list.len() > 3 { list.truncate(3) }
+    list
+}
+
+fn spent(d: Data, now: i64) -> i64 { d.ran + if d.since > 0 { now - d.since } else { 0 } }
+
+pub fn rows(s: redlight.State) -> Vec<redlight.Row> {
+    let d = s.plugins.clock
+    let l = s.lang
+    let typed = std.text.lower(std.text.trim(s.text))
+    let out: Vec<redlight.Row> = []
+    if typed.len() > 0 {
+        for r in leads(s, typed) { out.push(r.clone()) }
+        if out.len() == 0 && timer_row(s, pieces(typed)) is .Some(r) { out.push(r) }
+    } else {
+        for t in d.timers {
+            let name = if t.name.len() > 0 { t.name.clone() } else if t.wake { l.say("Wekker", "Alarm") } else { "Timer" }
+            out.push(redlight.Row { icon: .Symbol { name: if t.wake { "alarm" } else { "timer" } }, title: name, detail: l.say("om ${hours(t.ends, d.here)}", "at ${hours(t.ends, d.here)}"), kind: left(t.ends - s.now), act: act(.Stop { ends: t.ends, name: t.name.clone() }), key: "timer ${t.ends} ${t.name}" })
+        }
+        out.push(redlight.Row { icon: .Symbol { name: "stopwatch" }, title: "Stopwatch", detail: if d.since > 0 { l.say("loopt", "running") } else if d.ran > 0 { l.say("staat stil", "paused") } else { "" }, kind: left(spent(d, s.now)), act: act(.Watch) })
+        out[0].head = l.say("Timers", "Timers")
+    }
+    let first = true
+    for r in move cities(s, typed) { if first { r.head = l.say("Wereldtijd", "World Time"); first = false }; out.push(move r) }
+    out
+}
+
+pub fn face(s: redlight.State) -> redlight.Face {
+    redlight.Face { symbol: "clock", hint: s.lang.say("Bijvoorbeeld: 10 min pasta, wekker 7:30 of Tokio…", "For example: 10 min pasta, alarm 7:30 or Tokyo…"), empty: s.lang.say("Geen stad of timer gevonden", "No city or timer found") }
+}
+
+pub fn actions(s: redlight.State, chosen: Option<redlight.Act>) -> Vec<redlight.Action> {
+    let l = s.lang
+    let .Some(.Plugin { act: .Clock { act: a } }) = chosen else { return if s.page == PAGE && chosen is .Some(.Copy { .. }) { [redlight.enter_action(l.say("Kopiëren", "Copy"))] } else { [] } }
+    match a {
+        .Start { wake, .. } => [redlight.enter_action(if wake { l.say("Zetten", "Set") } else { l.say("Starten", "Start") })]
+        .Stop { .. } => [redlight.enter_action(l.say("Stoppen", "Stop"))]
+        .Watch => {
+            let main = redlight.enter_action(if s.plugins.clock.since > 0 { l.say("Pauzeren", "Pause") } else { l.say("Starten", "Start") })
+            if spent(s.plugins.clock, s.now) == 0 { return [main] }
+            [redlight.Action { title: l.say("Op nul", "Reset"), caps: ["⌘", "⌫"], key: .Backspace, mods: ui.Mods { cmd: true }, msg: .Run { act: act(.Reset) } }, main]
+        }
+        .Reset => []
+    }
+}
+
+fn keep(mut s: redlight.State) needs { std.sys.Fs } {
+    let d = s.plugins.clock
+    if !redlight.disk.write(redlight.data_dir(s.home), FILE, std.json.encode(Saved { timers: d.timers.clone(), since: d.since, ran: d.ran })) { s.note = s.lang.say("Bewaren is mislukt", "Saving failed") }
+}
+
+pub fn load(dir: str) -> Data needs { std.sys.Fs } {
+    let old = try { std.json.decode<Saved>(redlight.disk.read(dir, FILE) ?? "{}")? } catch { std.json.Bad { .. } => Saved {} }
+    Data { timers: old.timers.clone(), since: old.since, ran: old.ran }
+}
+
+fn add(mut d: Data, t: Timer) {
+    d.timers.push(t.clone())
+    std.slice.sort_by(mut d.timers, |a: Timer, b: Timer| -> std.Ordering { if a.ends < b.ends { .Less } else if a.ends > b.ends { .Greater } else { .Equal } })
+}
+
+pub fn run(mut s: redlight.State, a: Act, mut cmds: ui.Cmds<redlight.Msg>) needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc, std.sys.Fs, std.sys.Clock } {
+    match a {
+        .Start { ends, seconds, name, wake } => {
+            add(mut s.plugins.clock, Timer { ends: if wake { ends } else { s.now + seconds }, name: name.clone(), wake })
+            // Zo zie je hem meteen lopen.
+            redlight.show(mut s, PAGE, mut cmds)
+        }
+        .Stop { ends, name } => s.plugins.clock.timers = [t.clone() for t in s.plugins.clock.timers if !(t.ends == ends && t.name == name)]
+        .Watch => if s.plugins.clock.since > 0 { s.plugins.clock.ran = spent(s.plugins.clock, s.now); s.plugins.clock.since = 0 } else { s.plugins.clock.since = s.now }
+        .Reset => { s.plugins.clock.ran = 0; if s.plugins.clock.since > 0 { s.plugins.clock.since = s.now } }
+    }
+    keep(mut s)
+    redlight.refresh(mut s)
+}
+
+/// De pagina telt elke seconde mee.
+pub fn pace(s: redlight.State) -> u64 { if s.visible && s.page == PAGE { 1000 } else { 0 } }
+
+pub fn work(mut s: redlight.State) { redlight.refresh(mut s) }
+
+/// Haalt de timers eruit die af moeten gaan.
+pub fn due(mut d: Data, now: i64) -> Vec<Timer> {
+    let out: Vec<Timer> = [t.clone() for t in d.timers if t.ends <= now]
+    if out.len() > 0 { d.timers = [t.clone() for t in d.timers if t.ends > now] }
+    out
+}
+
+/// Loopt altijd door, ook als het paneel dicht is: een timer moet op tijd afgaan.
+pub fn watch(mut s: redlight.State) -> bool needs { redlight.mac.Cf, redlight.mac.Objc, std.sys.Fs, std.sys.Clock } {
+    let now = std.time.wall_ns() / 1_000_000_000
+    if s.plugins.clock.zones.len() == 0 || now - s.plugins.clock.zoned > 600 {
+        s.plugins.clock.zoned = now
+        s.plugins.clock.here = redlight.mac.zone_offset("") ?? 0
+        s.plugins.clock.zones = [redlight.mac.zone_offset(CITIES[i].2) ?? 0 for i in 0..CITIES.len]
+    }
+    let done = due(mut s.plugins.clock, now)
+    if done.len() > 0 {
+        hush(mut s)
+        let names: Vec<str> = [if t.name.len() > 0 { t.name.clone() } else if t.wake { s.lang.say("Wekker", "Alarm") } else { s.lang.say("De timer", "The timer") } for t in done]
+        let wake = done[0].wake && done.len() == 1
+        let text = std.text.join(names, ", ")
+        let line = if wake { "$text · ${hours(done[0].ends, s.plugins.clock.here)}" } else { s.lang.say("$text is klaar", "$text is done") }
+        s.plugins.clock.banner = .Some(redlight.mac.banner(redlight.screen.free(), line))
+        s.plugins.clock.rung = 0
+        s.plugins.clock.next = now
+        keep(mut s)
+    }
+    if s.plugins.clock.banner is .Some(_) {
+        // Redlight openen legt hem het zwijgen op.
+        if s.plugins.clock.rung >= RINGS || (s.visible && s.plugins.clock.rung > 0) { hush(mut s) }
+        else if now >= s.plugins.clock.next { redlight.mac.sound("Glass"); s.plugins.clock.rung += 1; s.plugins.clock.next = now + 2 }
+    }
+    if done.len() > 0 && s.visible { redlight.refresh(mut s); return true }
+    false
+}
+
+pub fn hush(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc } {
+    if s.plugins.clock.banner is .Some(b) { redlight.mac.banner_over(b) }
+    s.plugins.clock.banner = .None
+}

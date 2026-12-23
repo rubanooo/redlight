@@ -53,7 +53,15 @@ Package {
             "runningApplications", "activationPolicy", "bundleIdentifier",
             "NSDictionary", "dictionaryWithObject:forKey:", "dictionaryWithContentsOfFile:", "objectForKey:",
             "NSArray", "arrayWithObject:",
+            // Opslag, klok en woordenboek
+            "trashItemAtURL:resultingItemURL:error:",
+            "NSTimeZone", "localTimeZone", "timeZoneWithName:", "secondsFromGMT", "NSSound", "soundNamed:", "play",
+            "CALayer", "CATextLayer", "setString:", "setForegroundColor:", "colorWithWhite:alpha:", "CGColor",
+            "DCSCopyTextDefinition",
+            // Wifi
+            "CWWiFiClient", "sharedWiFiClient", "interface", "ssid", "cachedScanResults", "allObjects", "rssiValue", "supportsSecurity:",
+            "CLLocationManager", "authorizationStatus", "requestWhenInUseAuthorization",
         ]
-        macos: Link { frameworks: ["AppKit", "ApplicationServices", "CoreFoundation", "CoreGraphics", "CoreServices", "ImageIO", "QuartzCore", "ServiceManagement", "Vision"] }
+        macos: Link { frameworks: ["AppKit", "ApplicationServices", "CoreFoundation", "CoreGraphics", "CoreLocation", "CoreServices", "CoreWLAN", "ImageIO", "QuartzCore", "ServiceManagement", "Vision"] }
     }
 }

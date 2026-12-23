@@ -71,6 +71,7 @@ fn sides(x: f32) -> ui.Insets { ui.Insets { left: x, right: x, top: 0.0, bottom:
 fn draw_icon(mut v: ui.View<Msg>, icon: Icon, on: bool) {
     match icon {
         .File { path } => v.icon("icon", path, ui.Size { w: ICON, h: ICON }, ui.IconSpec { kind: .File, tint: .Native {} })
+        .Swatch { color } => v.rect("icon", ui.Box { w: .Fixed(ICON), h: .Fixed(ICON), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(color, 1.0)), radius: 7.0, corners: .Squircle }) })
         .Emoji { text } => v.icon("icon", text, ui.Size { w: ICON, h: ICON }, ui.IconSpec { kind: .Emoji, tint: .Native {} })
         .Symbol { name } => v.system_symbol("icon", name, ICON, 17.0, 0, .Color { color: white(if on { 1.0 } else { 0.6 }) })
     }

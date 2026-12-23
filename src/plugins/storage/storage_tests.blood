@@ -1,0 +1,45 @@
+namespace redlight.storage
+
+fn sample() -> redlight.State {
+    let s = redlight.State { visible: true, page: PAGE, home: "/thuis", sees_all: true }
+    disk(mut s.plugins.storage, "/dev/disk3s5 2000000 1200000 500000 71% 1 2 0% /System/Volumes/Data\n")
+    s.plugins.storage.adding = true
+    learn(mut s.plugins.storage, "2000\t/thuis/code/a/diep\n300000\t/thuis/code/a\n")
+    learn(mut s.plugins.storage, "5\t/thuis/code/klein\n")
+    learn(mut s.plugins.storage, "250000\t/thuis/Library/Caches/app\n")
+    loose(mut s.plugins.storage, "/thuis", "200000\t/thuis/code/film.mov\n")
+    redlight.refresh(mut s)
+    s
+}
+
+fn titles(s: redlight.State) -> Vec<str> { [r.title.clone() for r in s.rows] }
+
+test "toont het grootste eerst, met bovenaan wat weg kan" {
+    let s = sample()
+    assert titles(s) == ["Caches van apps", "code", "Caches"]
+    assert s.rows[0].head == "Kan weg" && s.rows[1].head == "512 MB vrij van 2 GB"
+}
+
+test "een map openen en weer terug" {
+    let s = sample()
+    go(mut s, "/thuis/code")
+    assert titles(s) == ["a", "film.mov"] && !waits(s.plugins.storage)
+    go(mut s, "/thuis/code/a/diep/meer")
+    assert waits(s.plugins.storage)
+    assert up(mut s) && up(mut s) && s.plugins.storage.at == "/thuis/code/a" && up(mut s) && up(mut s) && !up(mut s)
+    assert s.rows[s.selected].title == "code"
+}
+
+test "wat weg is telt niet meer mee" {
+    let s = sample()
+    lose(mut s.plugins.storage, "/thuis/code/a", 300_000 * 1024)
+    assert s.plugins.storage.sizes.lookup("/thuis/code") == .Some(100_005 * 1024)
+    go(mut s, "/thuis/code")
+    assert titles(s) == ["film.mov"]
+}
+
+test "belangrijke mappen kunnen niet weg" {
+    for p in ["/thuis", "/thuis/", "/thuis/Library", "/thuis/Documents", "/thuis/Library/Mail", "/thuis/Library/Application Support/X", "/thuis/.ssh/id", "/Applications/X.app", "/thuis/../ander", "/thuisje/x", "/thuis/a/../../b", "/thuis/Library/Caches"] { assert !may_go("/thuis", p) }
+    for p in ["/thuis/code", "/thuis/Downloads/x.zip", "/thuis/Library/Caches/app", "/thuis/Library/Developer/Xcode/DerivedData/y"] { assert may_go("/thuis", p) }
+    assert !may_go("", "/x")
+}

@@ -6,9 +6,9 @@
 namespace redlight.plugins
 
 @derive(Copy, Eq, Show)
-pub enum Id { Clipboard, Calculator, Shots, Claude, Windows, System, Activity, Links, Emoji, Confetti }
+pub enum Id { Clipboard, Calculator, Shots, Claude, Windows, System, Activity, Links, Emoji, Confetti, Storage, Clock, Bluetooth, Wifi, Color, Dictionary, About, Ports }
 
-pub const ALL: [Id; 10] = [.Clipboard, .Calculator, .Shots, .Claude, .Windows, .System, .Activity, .Links, .Emoji, .Confetti]
+pub const ALL: [Id; 18] = [.Clipboard, .Calculator, .Shots, .Claude, .Windows, .System, .Activity, .Links, .Emoji, .Confetti, .Storage, .Clock, .Bluetooth, .Wifi, .Color, .Dictionary, .About, .Ports]
 
 /// `key` staat op schijf als de plugin uit staat en mag dus nooit veranderen.
 pub struct Info { pub key: str, pub symbol: str, pub name: redlight.lang.Name, pub about: redlight.lang.Name }
@@ -25,6 +25,14 @@ pub fn info(id: Id) -> Info {
         .Links => redlight.links.info()
         .Emoji => redlight.emoji.info()
         .Confetti => redlight.confetti.info()
+        .Storage => redlight.storage.info()
+        .Clock => redlight.clock.info()
+        .Bluetooth => redlight.bluetooth.info()
+        .Wifi => redlight.wifi.info()
+        .Color => redlight.color.info()
+        .Dictionary => redlight.dictionary.info()
+        .About => redlight.about.info()
+        .Ports => redlight.ports.info()
     }
 }
 
@@ -39,6 +47,14 @@ pub struct Data {
     pub activity: redlight.activity.Data = redlight.activity.Data {}
     pub emoji: redlight.emoji.Data = redlight.emoji.Data {}
     pub confetti: redlight.confetti.Data = redlight.confetti.Data {}
+    pub storage: redlight.storage.Data = redlight.storage.Data {}
+    pub clock: redlight.clock.Data = redlight.clock.Data {}
+    pub bluetooth: redlight.bluetooth.Data = redlight.bluetooth.Data {}
+    pub wifi: redlight.wifi.Data = redlight.wifi.Data {}
+    pub color: redlight.color.Data = redlight.color.Data {}
+    pub dictionary: redlight.dictionary.Data = redlight.dictionary.Data {}
+    pub about: redlight.about.Data = redlight.about.Data {}
+    pub ports: redlight.ports.Data = redlight.ports.Data {}
 }
 
 /// De eigen handelingen van elke plugin.
@@ -53,6 +69,13 @@ pub enum Act {
     Links { act: redlight.links.Act }
     Emoji { act: redlight.emoji.Act }
     Confetti { act: redlight.confetti.Act }
+    Dictionary { act: redlight.dictionary.Act }
+    Storage { act: redlight.storage.Act }
+    Clock { act: redlight.clock.Act }
+    Bluetooth { act: redlight.bluetooth.Act }
+    Wifi { act: redlight.wifi.Act }
+    Color { act: redlight.color.Act }
+    Ports { act: redlight.ports.Act }
 }
 
 pub fn on(s: redlight.settings.Settings, id: Id) -> bool {
@@ -78,6 +101,14 @@ pub fn commands(s: redlight.State) -> Vec<redlight.keys.Command> {
             .Links => redlight.links.commands(s)
             .Emoji => redlight.emoji.commands()
             .Confetti => redlight.confetti.commands(s.lang)
+            .Storage => redlight.storage.commands()
+            .Clock => redlight.clock.commands()
+            .Bluetooth => redlight.bluetooth.commands()
+            .Wifi => redlight.wifi.commands()
+            .Color => redlight.color.commands()
+            .Dictionary => redlight.dictionary.commands()
+            .About => redlight.about.commands()
+            .Ports => redlight.ports.commands()
         }
         for c in move some { out.push(move c) }
     }
@@ -92,7 +123,7 @@ pub fn extras(s: redlight.State) -> Vec<redlight.Row> {
             .Clipboard => out.push(redlight.clipboard.clear_row(s.lang))
             .Windows => out.push(redlight.windows.save_row(s.lang))
             .System => { for r in move redlight.system.extras(s.lang) { out.push(move r) } }
-            .Calculator | .Shots | .Claude | .Activity | .Links | .Emoji | .Confetti => {}
+            _ => {}
         }
     }
     out
@@ -105,7 +136,20 @@ pub fn card(s: redlight.State, text: str) -> Option<redlight.Card> {
 
 /// Regels die boven alle zoekresultaten horen, omdat `text` ze bij naam noemt.
 pub fn leads(s: redlight.State, text: str) -> Vec<redlight.Row> {
-    if on(s.prefs, .Links) { redlight.links.leads(s, text) } else { [] }
+    let out: Vec<redlight.Row> = []
+    for id in active(s) {
+        let some: Vec<redlight.Row> = match id {
+            .Links => redlight.links.leads(s, text)
+            .Clock => redlight.clock.leads(s, text)
+            .Bluetooth => redlight.bluetooth.leads(s, text)
+            .Color => redlight.color.leads(text)
+            .Dictionary => redlight.dictionary.leads(s, text)
+            .Ports => redlight.ports.leads(s, text)
+            _ => []
+        }
+        for r in move some { out.push(move r) }
+    }
+    out
 }
 
 /// Regels onder de zoekresultaten voor `text`.
@@ -124,7 +168,7 @@ pub fn settings(s: redlight.State) -> Vec<redlight.Row> {
             .Claude => redlight.claude.settings(s)
             .Windows => redlight.windows.settings(s)
             .Emoji => redlight.emoji.settings(s)
-            .Calculator | .Shots | .System | .Activity | .Links | .Confetti => []
+            _ => []
         }
         for r in move some { out.push(move r) }
     }
@@ -141,7 +185,14 @@ pub fn rows(id: Id, s: redlight.State) -> Vec<redlight.Row> {
         .Activity => redlight.activity.rows(s)
         .Links => redlight.links.rows(s)
         .Emoji => redlight.emoji.rows(s)
-        .Calculator | .Claude | .Confetti => []
+        .Storage => redlight.storage.rows(s)
+        .Clock => redlight.clock.rows(s)
+        .Bluetooth => redlight.bluetooth.rows(s)
+        .Wifi => redlight.wifi.rows(s)
+        .Color => redlight.color.rows(s)
+        .About => redlight.about.rows(s)
+        .Ports => redlight.ports.rows(s)
+        .Calculator | .Claude | .Confetti | .Dictionary => []
     }
 }
 
@@ -155,6 +206,14 @@ pub fn face(id: Id, s: redlight.State) -> redlight.Face {
         .Activity => redlight.activity.face(s)
         .Links => redlight.links.face(s)
         .Emoji => redlight.emoji.face(s)
+        .Storage => redlight.storage.face(s)
+        .Clock => redlight.clock.face(s)
+        .Bluetooth => redlight.bluetooth.face(s)
+        .Wifi => redlight.wifi.face(s)
+        .Color => redlight.color.face(s)
+        .Dictionary => redlight.dictionary.face(s)
+        .About => redlight.about.face(s)
+        .Ports => redlight.ports.face(s)
         .Calculator | .Confetti => redlight.Face { symbol: info(id).symbol, hint: "" }
     }
 }
@@ -164,7 +223,7 @@ pub fn charts(id: Id, s: redlight.State) -> Vec<redlight.Chart> { if id is .Acti
 
 /// De doorlopende tekst op de pagina van een plugin, of `.None` als er een lijst staat.
 pub fn paper(id: Id, s: redlight.State, width: f32) -> Option<redlight.paper.Paper> {
-    if id is .Claude { .Some(redlight.claude.paper(s, width)) } else { .None }
+    if id is .Claude { .Some(redlight.claude.paper(s, width)) } else if id is .Dictionary { .Some(redlight.dictionary.paper(s, width)) } else { .None }
 }
 
 /// Het voorbeeld bij een regel van een plugin.
@@ -172,7 +231,7 @@ pub fn peek(s: redlight.State, act: Act) -> Option<redlight.Peek> {
     match act {
         .Clipboard { act: a } => redlight.clipboard.peek(s, a)
         .Shots { act: a } => redlight.shots.peek(a)
-        .Claude { .. } | .Windows { .. } | .System { .. } | .Activity { .. } | .Links { .. } | .Emoji { .. } | .Confetti { .. } => .None
+        _ => .None
     }
 }
 
@@ -189,6 +248,14 @@ pub fn actions(s: redlight.State, act: Option<redlight.Act>) -> Vec<redlight.Act
             .Activity => redlight.activity.actions(s, act)
             .Links => redlight.links.actions(s, act)
             .Emoji => redlight.emoji.actions(s, act)
+            .Storage => redlight.storage.actions(s, act)
+            .Clock => redlight.clock.actions(s, act)
+            .Bluetooth => redlight.bluetooth.actions(s, act)
+            .Wifi => redlight.wifi.actions(s, act)
+            .Color => redlight.color.actions(s, act)
+            .Dictionary => redlight.dictionary.actions(s, act)
+            .About => redlight.about.actions(s, act)
+            .Ports => redlight.ports.actions(s, act)
             .Calculator | .Confetti => []
         }
         for a in move some { out.push(move a) }
@@ -211,6 +278,8 @@ pub fn load(mut s: redlight.State) needs { std.sys.Fs } {
     s.plugins.clipboard.history = redlight.clipboard.load(dir)
     s.plugins.calculator.rates = redlight.rates.load(dir)
     s.plugins.emoji.used = redlight.usage.load(dir, redlight.emoji.FILE)
+    s.plugins.clock = redlight.clock.load(dir)
+    s.plugins.color = redlight.color.load(dir)
     redlight.claude.sweep(dir)
 }
 
@@ -227,8 +296,14 @@ pub fn stop(id: Id, mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac
         .Claude => s.plugins.claude.stop(redlight.data_dir(s.home))
         .Confetti => redlight.confetti.stop(mut s.plugins.confetti)
         .Activity => redlight.activity.halt(mut s)
+        .Storage => redlight.storage.halt(mut s)
+        .Bluetooth => redlight.bluetooth.halt(mut s)
+        .Wifi => redlight.wifi.halt(mut s)
+        .About => redlight.about.halt(mut s)
+        .Ports => redlight.ports.halt(mut s)
+        .Clock => redlight.clock.hush(mut s)
         // Een systeemopdracht die al loopt, mag zijn werk afmaken.
-        .Clipboard | .Calculator | .Windows | .System | .Links | .Emoji => {}
+        _ => {}
     }
 }
 
@@ -238,6 +313,12 @@ pub fn opened(id: Id, mut s: redlight.State) needs { redlight.mac.Cf, redlight.m
     if id is .Emoji { redlight.emoji.opened(mut s) }
     if id is .Activity { redlight.activity.opened(mut s) }
     if id is .System { redlight.system.opened(mut s) }
+    if id is .Storage { redlight.storage.opened(mut s) }
+    if id is .Bluetooth { redlight.bluetooth.opened(mut s) }
+    if id is .Wifi { redlight.wifi.opened(mut s) }
+    if id is .Dictionary { redlight.dictionary.opened(mut s) }
+    if id is .About { redlight.about.opened(mut s) }
+    if id is .Ports { redlight.ports.opened(mut s) }
 }
 
 /// Spotlight is klaar met wat een plugin bij `opened` vroeg.
@@ -257,11 +338,19 @@ pub fn run(mut s: redlight.State, act: Act, mut cmds: ui.Cmds<redlight.Msg>) nee
         .Links { act: a } => redlight.links.run(mut s, a, mut cmds)
         .Emoji { act: a } => redlight.emoji.run(mut s, a, mut cmds)
         .Confetti { act: a } => redlight.confetti.run(mut s, a)
+        .Storage { act: a } => redlight.storage.run(mut s, a)
+        .Clock { act: a } => redlight.clock.run(mut s, a, mut cmds)
+        .Bluetooth { act: a } => redlight.bluetooth.run(mut s, a)
+        .Wifi { act: a } => redlight.wifi.run(mut s, a)
+        .Color { act: a } => redlight.color.run(mut s, a)
+        .Dictionary { act: a } => redlight.dictionary.run(mut s, a, mut cmds)
+        .Ports { act: a } => redlight.ports.run(mut s, a, mut cmds)
     }
 }
 
 /// ↩ op de pagina van een plugin. Onwaar als de gekozen regel gewoon mag lopen.
 pub fn enter(id: Id, mut s: redlight.State, mut cmds: ui.Cmds<redlight.Msg>) -> bool needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc, redlight.mac.Ax, redlight.mac.Libc, std.sys.Fs, std.sys.Clock } {
+    if id is .Dictionary { redlight.dictionary.enter(mut s, mut cmds); return true }
     if !(id is .Claude) { return false }
     redlight.claude.enter(mut s, mut cmds)
     true
@@ -269,7 +358,7 @@ pub fn enter(id: Id, mut s: redlight.State, mut cmds: ui.Cmds<redlight.Msg>) -> 
 
 /// Esc op de pagina van een plugin. Onwaar als de kern het mag afhandelen.
 pub fn escape(id: Id, mut s: redlight.State) -> bool needs { redlight.mac.Cf, redlight.mac.Objc, std.sys.Fs } {
-    if id is .Claude { redlight.claude.escape(mut s) } else { false }
+    if id is .Claude { redlight.claude.escape(mut s) } else if id is .Storage && s.text.len() == 0 { redlight.storage.up(mut s) } else { false }
 }
 
 /// Om de hoeveel milliseconden een plugin een beurt wil; 0 als hij nergens mee bezig is.
@@ -282,6 +371,14 @@ pub fn pace(id: Id, s: redlight.State) -> u64 {
         .Confetti => if redlight.confetti.busy(s.plugins.confetti) { 50 } else { 0 }
         .System => if s.plugins.system.jobs.len() > 0 { 50 } else { 0 }
         .Activity => redlight.activity.pace(s)
+        .Storage => redlight.storage.pace(s)
+        .Clock => redlight.clock.pace(s)
+        .Bluetooth => redlight.bluetooth.pace(s)
+        .Wifi => redlight.wifi.pace(s)
+        .Dictionary => redlight.dictionary.pace(s)
+        .About => redlight.about.pace(s)
+        .Ports => redlight.ports.pace(s)
+        .Color => redlight.color.pace(s)
         .Clipboard | .Links | .Emoji => 0
     }
 }
@@ -296,6 +393,14 @@ pub fn beat(id: Id, mut s: redlight.State, mut cmds: ui.Cmds<redlight.Msg>) need
         .Confetti => redlight.confetti.work(mut s.plugins.confetti)
         .System => redlight.system.work(mut s, mut cmds)
         .Activity => redlight.activity.work(mut s)
+        .Storage => redlight.storage.work(mut s)
+        .Clock => redlight.clock.work(mut s)
+        .Bluetooth => redlight.bluetooth.work(mut s)
+        .Wifi => redlight.wifi.work(mut s)
+        .Dictionary => redlight.dictionary.work(mut s)
+        .About => redlight.about.work(mut s)
+        .Ports => redlight.ports.work(mut s)
+        .Color => redlight.color.work(mut s, mut cmds)
         .Clipboard | .Links | .Emoji => {}
     }
 }
@@ -309,7 +414,8 @@ pub fn settle(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc 
 pub fn watch(mut s: redlight.State) -> bool needs { redlight.mac.Cf, redlight.mac.Objc, redlight.mac.Libc, std.sys.Fs, std.sys.Clock } {
     let copied = on(s.prefs, .Clipboard) && redlight.clipboard.watch(mut s)
     let measured = on(s.prefs, .Activity) && redlight.activity.watch(mut s)
-    copied || measured
+    let rang = on(s.prefs, .Clock) && redlight.clock.watch(mut s)
+    copied || measured || rang
 }
 
 /// Redlight zette zelf iets op het klembord; met `keep` mag het in de geschiedenis.

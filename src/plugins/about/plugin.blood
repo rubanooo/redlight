@@ -1,0 +1,119 @@
+/// Systeeminformatie als plugin: wat voor Mac dit is, hoe de accu eraan toe is en welk adres hij heeft.
+namespace redlight.about
+
+pub struct Data {
+    pub facts: Map<str, str> = Map.new<str, str>()
+    pub read: bool = false
+    job: redlight.tool.Tool = redlight.tool.Tool {}
+}
+
+const PAGE: redlight.Page = .Plugin { id: .About }
+
+/// Schrijft per regel een naam, een tab en een waarde. Alles komt van deze Mac zelf; er gaat niets naar buiten.
+const LOOK: str = "p() { printf '%s\\t%s\\n' \"$1\" \"$2\"; }; p naam \"$(/usr/sbin/scutil --get ComputerName)\"; p model \"$(/usr/sbin/ioreg -rd1 -c IOPlatformDevice -n product | /usr/bin/sed -n 's/.*\"product-name\" = <\"\\(.*\\)\">.*/\\1/p' | head -1)\"; p code \"$(/usr/sbin/sysctl -n hw.model)\"; p chip \"$(/usr/sbin/sysctl -n machdep.cpu.brand_string)\"; p kernen \"$(/usr/sbin/sysctl -n hw.ncpu)\"; p beeld \"$(/usr/sbin/ioreg -rc AGXAccelerator -d1 | /usr/bin/sed -n 's/.*\"gpu-core-count\" = //p' | head -1)\"; p geheugen \"$(/usr/sbin/sysctl -n hw.memsize)\"; p macos \"$(/usr/bin/sw_vers -productVersion)\"; p bouw \"$(/usr/bin/sw_vers -buildVersion)\"; p serie \"$(/usr/sbin/ioreg -rd1 -c IOPlatformExpertDevice | /usr/bin/sed -n 's/.*\"IOPlatformSerialNumber\" = \"\\(.*\\)\"/\\1/p')\"; p start \"$(/usr/sbin/sysctl -n kern.boottime | /usr/bin/sed 's/^{ sec = \\([0-9]*\\).*/\\1/')\"; set -- $(/bin/df -k /System/Volumes/Data | tail -1); p schijf \"$2\"; p vrij \"$4\"; k=$(/sbin/route -n get default | /usr/bin/sed -n 's/.*interface: //p'); p kaart \"$$k\"; p router \"$(/sbin/route -n get default | /usr/bin/sed -n 's/.*gateway: //p')\"; p ip \"$(/usr/sbin/ipconfig getifaddr \"$$k\")\"; /usr/sbin/ioreg -rn AppleSmartBattery -d1 | /usr/bin/sed -nE 's/^ *\"(CycleCount|CurrentCapacity|IsCharging|ExternalConnected|TimeRemaining)\" = (.*)/\\1\t\\2/p'; /usr/sbin/ioreg -rn AppleSmartBattery -d1 | /usr/bin/grep -oE '\"(DesignCapacity|NominalChargeCapacity)\" ?= ?[0-9]+' | /usr/bin/sed -E 's/\"([A-Za-z]+)\" ?= ?/\\1\t/'"
+
+pub fn info() -> redlight.plugins.Info {
+    redlight.plugins.Info {
+        key: "about", symbol: "laptopcomputer", name: redlight.lang.Name { nl: "Systeeminformatie", en: "System Information" }
+        about: redlight.lang.Name { nl: "model, accu, serienummer en IP-adres", en: "model, battery, serial number and IP address" }
+    }
+}
+
+pub fn commands() -> Vec<redlight.keys.Command> {
+    [redlight.keys.Command { id: "about", title: "Over deze Mac", en: "About This Mac", symbol: "laptopcomputer", act: .Toggle { page: PAGE }, also: "systeeminformatie|system information|serienummer|serial number|ip-adres|ip address|accu|batterij|battery|macos-versie|uptime|router" }]
+}
+
+pub fn parse(mut d: Data, text: str) {
+    d.read = true
+    for r in redlight.tool.cells(text) { if r.len() == 2 && r[1].len() > 0 { d.facts.insert(r[0].clone(), r[1].clone()) } }
+}
+
+fn get(d: Data, key: str) -> str { d.facts.lookup(key) ?? "" }
+
+fn amount(d: Data, key: str) -> u64 { redlight.tool.number(get(d, key)) }
+
+/// Geheugen telt in stappen van 1024, zoals op de doos van je Mac.
+fn memory(bytes: u64) -> str { "${(bytes + 536_870_912) / 1_073_741_824} GB" }
+
+fn since(l: redlight.lang.Lang, seconds: i64) -> str {
+    let (d, h, m) = (seconds / 86_400, seconds / 3600 % 24, seconds / 60 % 60)
+    if d > 0 { l.say("$d ${if d == 1 { "dag" } else { "dagen" }} en $h uur", "$d ${if d == 1 { "day" } else { "days" }} and $h h") } else { l.say("$h uur en $m min", "$h h and $m min") }
+}
+
+fn battery(l: redlight.lang.Lang, d: Data) -> str {
+    let left = amount(d, "TimeRemaining")
+    // 65535 betekent dat macOS het nog niet weet.
+    let time = if left > 0 && left < 6000 { "${left / 60}:${if left % 60 < 10 { "0" } else { "" }}${left % 60}" } else { "" }
+    let now = "${amount(d, "CurrentCapacity")}%"
+    if get(d, "IsCharging") == "Yes" { return if time.len() > 0 { l.say("$now, vol over $time", "$now, full in $time") } else { l.say("$now, laadt op", "$now, charging") } }
+    if get(d, "ExternalConnected") == "Yes" { return l.say("$now, aan de stroom", "$now, plugged in") }
+    if time.len() > 0 { l.say("$now, nog $time", "$now, $time left") } else { now }
+}
+
+/// `what` is het pictogram en de naam.
+fn fact(group: str, what: (str, str), value: str) -> redlight.Row {
+    redlight.Row { icon: .Symbol { name: what.0.clone() }, title: what.1.clone(), detail: "", kind: value.clone(), act: .Copy { text: value.clone() }, key: "feit ${what.1}", head: group.clone() }
+}
+
+pub fn rows(s: redlight.State) -> Vec<redlight.Row> {
+    let d = s.plugins.about
+    let l = s.lang
+    let typed = std.text.lower(std.text.trim(s.text))
+    let out: Vec<redlight.Row> = []
+    let mac = "Mac"
+    let model = get(d, "model")
+    out.push(fact(mac, ("laptopcomputer", "Model"), if model.len() > 0 { model } else { get(d, "code") }))
+    let chip = get(d, "chip")
+    let graphics = get(d, "beeld")
+    out.push(fact(mac, ("cpu", "Chip"), if chip.len() == 0 { "" } else if graphics.len() > 0 { l.say("$chip, ${get(d, "kernen")} kernen, $graphics voor beeld", "$chip, ${get(d, "kernen")} cores, $graphics GPU cores") } else { l.say("$chip, ${get(d, "kernen")} kernen", "$chip, ${get(d, "kernen")} cores") }))
+    out.push(fact(mac, ("memorychip", l.say("Geheugen", "Memory")), if amount(d, "geheugen") > 0 { memory(amount(d, "geheugen")) } else { "" }))
+    out.push(fact(mac, ("internaldrive", l.say("Opslag", "Storage")), if amount(d, "schijf") > 0 { l.say("${redlight.preview.size(amount(d, "vrij") * 1024)} vrij van ${redlight.preview.size(amount(d, "schijf") * 1024)}", "${redlight.preview.size(amount(d, "vrij") * 1024)} free of ${redlight.preview.size(amount(d, "schijf") * 1024)}") } else { "" }))
+    out.push(fact(mac, ("apple.logo", "macOS"), if get(d, "macos").len() > 0 { "${get(d, "macos")} (${get(d, "bouw")})" } else { "" }))
+    out.push(fact(mac, ("number", l.say("Serienummer", "Serial Number")), get(d, "serie")))
+    out.push(fact(mac, ("tag", l.say("Naam", "Name")), get(d, "naam")))
+    let up = amount(d, "start").to_i64()
+    out.push(fact(mac, ("power", l.say("Staat aan sinds", "Uptime")), if up > 0 && s.now > up { since(l, s.now - up) } else { "" }))
+    let power = l.say("Accu", "Battery")
+    if amount(d, "DesignCapacity") > 0 {
+        out.push(fact(power, ("battery.75percent", l.say("Lading", "Charge")), battery(l, d)))
+        let health = amount(d, "NominalChargeCapacity") * 100 / amount(d, "DesignCapacity")
+        out.push(fact(power, ("heart", l.say("Conditie", "Health")), "${if health > 100 { 100 } else { health }}%"))
+        out.push(fact(power, ("arrow.triangle.2.circlepath", l.say("Laadcycli", "Charge Cycles")), get(d, "CycleCount")))
+    }
+    let net = l.say("Netwerk", "Network")
+    out.push(fact(net, ("network", l.say("IP-adres", "IP Address")), get(d, "ip")))
+    out.push(fact(net, ("wifi.router", "Router"), get(d, "router")))
+    let group = ""
+    let shown: Vec<redlight.Row> = []
+    for r in move out {
+        if r.kind.len() == 0 || !std.text.lower("${r.title} ${r.kind}").contains(typed) { continue }
+        // Alleen boven de eerste regel van een groep staat het kopje.
+        if r.head == group { r.head = "" } else { group = r.head.clone() }
+        shown.push(move r)
+    }
+    shown
+}
+
+pub fn face(s: redlight.State) -> redlight.Face {
+    redlight.Face { symbol: "laptopcomputer", hint: s.lang.say("Wat wil je weten…", "What do you want to know…"), empty: if s.plugins.about.read { s.lang.say("Niets gevonden", "Nothing found") } else { s.lang.say("Opzoeken…", "Looking up…") } }
+}
+
+pub fn actions(s: redlight.State, chosen: Option<redlight.Act>) -> Vec<redlight.Action> {
+    if s.page == PAGE && chosen is .Some(.Copy { .. }) { [redlight.enter_action(s.lang.say("Kopieer", "Copy"))] } else { [] }
+}
+
+fn look(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc } { s.plugins.about.job.start(redlight.data_dir(s.home), "mac.txt", LOOK, []) }
+
+pub fn opened(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc } { look(mut s) }
+
+pub fn pace(s: redlight.State) -> u64 { if s.plugins.about.job.busy() { 30 } else if s.visible && s.page == PAGE { 10_000 } else { 0 } }
+
+pub fn work(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc, std.sys.Fs } {
+    if s.plugins.about.job.busy() {
+        if s.plugins.about.job.take() is .Some(o) { s.plugins.about.facts = Map.new<str, str>(); parse(mut s.plugins.about, o.text); redlight.refresh(mut s) }
+        return
+    }
+    if s.visible && s.page == PAGE { look(mut s) }
+}
+
+pub fn halt(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc } { s.plugins.about.job.stop() }

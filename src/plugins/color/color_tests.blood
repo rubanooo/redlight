@@ -1,0 +1,22 @@
+namespace redlight.color
+
+test "schrijft een kleur op drie manieren" {
+    assert hex(0xFF8000) == "#FF8000" && rgb(0xFF8000) == "rgb(255, 128, 0)" && hsl(0xFF8000) == "hsl(30, 100%, 50%)"
+    assert hsl(0xFFFFFF) == "hsl(0, 0%, 100%)" && hsl(0) == "hsl(0, 0%, 0%)" && hsl(0x3366CC) == "hsl(220, 60%, 50%)" && hex(0x00000A) == "#00000A"
+}
+
+test "leest een getypte kleur" {
+    assert read("#ff8000") == .Some(0xFF8000) && read("#F80") == .Some(0xFF8800) && read("RGB(255,128, 0)") == .Some(0xFF8000)
+    for bad in ["ff8000", "#ff80", "#gg0000", "rgb(1,2)", "rgb(256,0,0)", "rgb(a,0,0)", "#", ""] { assert read(bad) is .None }
+}
+
+test "toont eerdere kleuren, elk één keer" {
+    let s = redlight.State { visible: true, page: PAGE }
+    for c in [0xFF0000u32, 0x00FF00, 0xFF0000] { add(mut s.plugins.color, c) }
+    redlight.refresh(mut s)
+    let titles = [r.title.clone() for r in s.rows]
+    assert titles == ["Kleur van het scherm pakken", "#FF0000", "#00FF00"]
+    s.selected = 1
+    let shown = [a.title.clone() for a in redlight.actions(s)]
+    assert shown == ["Verwijderen", "HSL", "RGB", "Kopieer"]
+}

@@ -1,0 +1,446 @@
+/// Opslag als plugin: wat er op je schijf staat, van groot naar klein, en wat er veilig weg kan.
+namespace redlight.storage
+
+pub struct File { pub path: str, pub bytes: u64 }
+
+pub struct Data {
+    /// De map die in beeld is; leeg is het begin.
+    pub at: str = ""
+    /// De grootte van elke map die we kennen, en per map wat erin zit.
+    pub sizes: Map<str, u64> = Map.new<str, u64>()
+    inside: Map<str, Vec<str>> = Map.new<str, Vec<str>>()
+    /// Grote losse bestanden, per map die geopend is.
+    pub files: Map<str, Vec<File>> = Map.new<str, Vec<File>>()
+    /// Mappen waarvan we alles kennen of aan het meten zijn.
+    known: Map<str, bool> = Map.new<str, bool>()
+    /// Wat we al van een grote map optelden, en of dat nog bezig is.
+    parts: Map<str, u64> = Map.new<str, u64>()
+    adding: bool = false
+    pub used: u64 = 0
+    pub free: u64 = 0
+    pub total: u64 = 0
+    /// Oude downloads.
+    pub old: Vec<File> = []
+    scan: Option<redlight.media.Task> = .None
+    loose: redlight.tool.Tool = redlight.tool.Tool {}
+    loose_of: str = ""
+    aged: redlight.tool.Tool = redlight.tool.Tool {}
+    sims: redlight.tool.Tool = redlight.tool.Tool {}
+    /// Waarvoor al eenmaal bevestiging is gevraagd; telt alleen zolang `State.asked` waar is.
+    sure: str = ""
+}
+
+@derive(Eq)
+pub enum Act {
+    Open { path: str }
+    Up
+    Show { path: str }
+    Trash { path: str }
+    /// Alles in een map die programma's zelf weer vullen.
+    Clean { path: str }
+    Old
+    Sims
+    Scan
+}
+
+const PAGE: redlight.Page = .Plugin { id: .Storage }
+const BLUE: u32 = 0x5eaaff
+const MB: u64 = 1_000_000
+const MOST: u64 = 80
+
+/// Mappen die programma's vanzelf opnieuw vullen, onder je thuismap.
+const SPARE: [(str, str, str); 6] = [
+    ("Library/Developer/Xcode/DerivedData", "Tussenbestanden van Xcode", "Xcode Build Files"), ("Library/Developer/Xcode/iOS DeviceSupport", "Xcode-gegevens van oude iOS-versies", "Xcode Data for Old iOS Versions")
+    ("Library/Developer/CoreSimulator/Caches", "Cache van iOS-simulators", "iOS Simulator Cache"), ("Library/Caches", "Caches van apps", "App Caches")
+    (".npm/_cacache", "Cache van npm", "npm Cache"), (".cache", "Caches van opdrachtregelprogramma's", "Command Line Tool Caches")
+]
+
+/// Deze mappen vragen om toestemming zodra je ze aanraakt; zonder Volledige schijftoegang slaan we ze over.
+const GUARDED: str = "! -name Desktop ! -name Documents ! -name Downloads ! -name Pictures ! -name Movies ! -name Music ! -name .Trash"
+
+/// Meet elke map los en zet de uitkomst in een eigen bestand, zodat we ze één voor één kunnen tonen.
+const EACH: str = "/usr/bin/xargs -0 -n1 -P6 /usr/bin/nice -n 10 /bin/sh -c 'du -xk -d 2 \"$1\" > \"$0/$$$$\" 2>/dev/null; mv \"$0/$$$$\" \"$0/$$$$.txt\"' \"$1\""
+
+/// Losse bestanden vanaf 1 MB in de mappen die als argument volgen.
+const FILES: str = "/bin/sh -c 'exec /usr/bin/find \"$@\" -mindepth 1 -maxdepth 1 -type f -size +1000k -exec /usr/bin/stat -f %b%t%N {} +'"
+
+fn act(a: Act) -> redlight.Act { .Plugin { act: .Storage { act: a.clone() } } }
+
+pub fn info() -> redlight.plugins.Info {
+    redlight.plugins.Info {
+        key: "storage", symbol: "internaldrive", name: redlight.lang.Name { nl: "Opslag", en: "Storage" }
+        about: redlight.lang.Name { nl: "wat je schijf vult en wat weg kan", en: "what fills your disk and what can go" }
+    }
+}
+
+pub fn commands() -> Vec<redlight.keys.Command> {
+    [redlight.keys.Command { id: "storage", title: "Opslag bekijken", en: "View Storage", symbol: "internaldrive", act: .Toggle { page: PAGE }, also: "schijf|disk|schijfruimte|disk space|opruimen|clean up|vol|full|groot|large|harde schijf" }]
+}
+
+fn parent(path: str) -> str { redlight.folder(path) }
+
+fn folder(s: redlight.State) -> str { "${redlight.data_dir(s.home)}/opslag" }
+
+/// Verwerkt de uitvoer van `du`. De laatste regel is de map die los gemeten is; van alles tot één niveau
+/// eronder kennen we daarna de hele inhoud.
+pub fn learn(mut d: Data, text: str) {
+    let rows = redlight.tool.cells(text)
+    if rows.len() == 0 { return }
+    let last = rows[rows.len() - 1]
+    if last.len() < 2 { return }
+    let (root, whole) = (last[1].clone(), redlight.tool.number(last[0]) * 1024)
+    for r in rows {
+        if r.len() < 2 { continue }
+        let path = r[1].clone()
+        if path == root || parent(path) == root { d.known.insert(path.clone(), true) }
+        put(mut d, path, redlight.tool.number(r[0]) * 1024)
+    }
+    grow(mut d, parent(root), whole)
+}
+
+/// Onthoudt hoe groot een map is. Wat kleiner is dan 1 MB, laten we weg.
+fn put(mut d: Data, path: str, bytes: u64) {
+    if bytes < MB { return }
+    if !d.sizes.contains(path) {
+        let up = parent(path)
+        let list = d.inside.lookup(up) ?? []
+        list.push(path.clone())
+        d.inside.insert(up, move list)
+    }
+    d.sizes.insert(path.clone(), bytes)
+}
+
+/// Bij het meten van alles tellen de stukken van een grote map op, zodat die meteen in beeld komt en groeit.
+fn grow(mut d: Data, top: str, bytes: u64) {
+    if !d.adding { return }
+    d.known.insert(top.clone(), true)
+    let sum = (d.parts.lookup(top) ?? 0) + bytes
+    d.parts.insert(top.clone(), sum)
+    put(mut d, top, sum)
+}
+
+/// Losse bestanden in je thuismap en in de mappen daar direct onder.
+fn loose(mut d: Data, home: str, text: str) {
+    for r in redlight.tool.cells(text) {
+        if r.len() < 2 { continue }
+        let f = File { path: r[1].clone(), bytes: redlight.tool.number(r[0]) * 512 }
+        let up = parent(f.path)
+        let list = d.files.lookup(up) ?? []
+        list.push(f.clone())
+        d.files.insert(up.clone(), move list)
+        if up != home { grow(mut d, up, f.bytes) }
+    }
+}
+
+/// Haalt een map uit alles wat we weten, en telt hem af van de mappen eromheen.
+fn lose(mut d: Data, path: str, bytes: u64) {
+    let up = parent(path)
+    if d.inside.lookup(up) is .Some(list) { d.inside.insert(up.clone(), [p.clone() for p in list if p != path]) }
+    if d.files.lookup(up) is .Some(list) { d.files.insert(up.clone(), [f.clone() for f in list if f.path != path]) }
+    let _ = d.sizes.remove(path)
+    while up.len() > 1 {
+        if d.sizes.lookup(up) is .Some(n) { d.sizes.insert(up.clone(), if n > bytes { n - bytes } else { 0 }) }
+        if d.parts.lookup(up) is .Some(n) { d.parts.insert(up.clone(), if n > bytes { n - bytes } else { 0 }) }
+        up = parent(up)
+    }
+}
+
+/// Begint opnieuw met meten.
+fn scan(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc, std.sys.Fs } {
+    halt(mut s)
+    let at = s.plugins.storage.at.clone()
+    s.plugins.storage = Data { adding: true, at, used: s.plugins.storage.used, free: s.plugins.storage.free, total: s.plugins.storage.total }
+    let _ = redlight.disk.folder(redlight.data_dir(s.home))
+    let home = if s.sees_all { "/usr/bin/find \"$$H\" -mindepth 1 -maxdepth 1 -type d ! -name Library -print0; /usr/bin/find \"$$H/Library\" -mindepth 1 -maxdepth 1 -type d -print0" }
+        else { "/usr/bin/find \"$$H\" -mindepth 1 -maxdepth 1 -type d ! -name Library $GUARDED -print0; printf '%s\\0' \"$$H/Library/Caches\" \"$$H/Library/Developer\" \"$$H/Library/Application Support\"" }
+    // De map is van Redlight zelf en bevat alleen metingen. Van elke grote map meten we de onderdelen los.
+    let begin = "H=\"$2\"; rm -rf \"$1\"; mkdir -p \"$1\"; df -k /System/Volumes/Data | tail -1 > \"$1/schijf\"; mv \"$1/schijf\" \"$1/schijf.txt\"; tops() { $home; printf '/Applications\\0'; }"
+    let files = "{ $FILES sh \"$2\"; tops | /usr/bin/xargs -0 $FILES sh; } > \"$1/los\"; mv \"$1/los\" \"$1/los.txt\""
+    let folders = "tops | /usr/bin/xargs -0 /bin/sh -c 'exec /usr/bin/find \"$@\" -mindepth 1 -maxdepth 1 -type d -print0' sh | $EACH & trap '/usr/bin/pkill -P $$$$; exit 1' TERM; wait"
+    let script = "exec 2>/dev/null; $begin; $files; $folders"
+    let args: Vec<str> = ["-c", script, "sh", folder(s), s.home.clone()]
+    s.plugins.storage.scan = .Some(redlight.media.launch("/bin/sh", args))
+    if s.sees_all { s.plugins.storage.aged.start(redlight.data_dir(s.home), "oud.txt", "/usr/bin/find \"$1/Downloads\" -mindepth 1 -maxdepth 1 -mtime +90 ! -name '.*' -print0 | /usr/bin/xargs -0 du -sk", [s.home.clone()]) }
+}
+
+/// Meet één map verder, als je dieper gaat dan we al weten.
+fn deeper(mut s: redlight.State, path: str) needs { redlight.mac.Cf, redlight.mac.Objc } {
+    s.plugins.storage.loose_of = path.clone()
+    s.plugins.storage.loose.start(redlight.data_dir(s.home), "bestanden.txt", "/usr/bin/find \"$1\" -mindepth 1 -maxdepth 1 -type f -size +1000k -exec /usr/bin/stat -f '%b%t%N' {} +", [path.clone()])
+    if s.plugins.storage.known.contains(path) || s.plugins.storage.scan is .Some(_) { return }
+    s.plugins.storage.known.insert(path.clone(), true)
+    s.plugins.storage.adding = false
+    let script = "mkdir -p \"$1\"; /usr/bin/find \"$2\" -mindepth 1 -maxdepth 1 -type d -print0 2>/dev/null | $EACH & trap '/usr/bin/pkill -P $$$$; exit 1' TERM; wait"
+    let args: Vec<str> = ["-c", script, "sh", folder(s), path.clone()]
+    s.plugins.storage.scan = .Some(redlight.media.launch("/bin/sh", args))
+}
+
+pub fn opened(mut s: redlight.State) { s.plugins.storage.at = "" }
+
+/// Zolang er gemeten wordt, ook als het paneel dicht is; anders alleen om te beginnen.
+pub fn pace(s: redlight.State) -> u64 {
+    let d = s.plugins.storage
+    if d.loose.busy() || d.aged.busy() || d.sims.busy() { return 50 }
+    if d.scan is .Some(_) { return 400 }
+    if s.visible && s.page == PAGE && (d.total == 0 || waits(d)) { 20 } else { 0 }
+}
+
+/// Of de map in beeld nog gemeten moet worden.
+fn waits(d: Data) -> bool { d.at.len() > 0 && !d.known.contains(d.at) }
+
+pub fn work(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc, std.sys.Fs } {
+    let fresh = false
+    if s.plugins.storage.loose.take() is .Some(o) {
+        let list: Vec<File> = [File { path: r[1].clone(), bytes: redlight.tool.number(r[0]) * 512 } for r in redlight.tool.cells(o.text) if r.len() > 1]
+        s.plugins.storage.files.insert(s.plugins.storage.loose_of.clone(), move list)
+        fresh = true
+    }
+    if s.plugins.storage.aged.take() is .Some(o) {
+        s.plugins.storage.old = [File { path: r[1].clone(), bytes: redlight.tool.number(r[0]) * 1024 } for r in redlight.tool.cells(o.text) if r.len() > 1]
+        fresh = true
+    }
+    if s.plugins.storage.sims.take() is .Some(o) {
+        s.note = if o.ok { s.lang.say("Simulators zonder iOS-versie zijn verwijderd", "Simulators without an iOS version are deleted") } else { s.lang.say("Dat lukte niet. Staat Xcode op deze Mac?", "That did not work. Is Xcode installed?") }
+        fresh = true
+    }
+    if s.plugins.storage.scan is .Some(t) {
+        let done = t.done()
+        if collect(mut s) { fresh = true }
+        if done { t.forget(); s.plugins.storage.scan = .None; fresh = true }
+    } else if s.plugins.storage.total == 0 { scan(mut s); fresh = true }
+    else if waits(s.plugins.storage) { deeper(mut s, s.plugins.storage.at.clone()) }
+    if fresh && s.visible && s.page == PAGE { renew(mut s) }
+}
+
+/// Leest de metingen die klaar zijn.
+fn collect(mut s: redlight.State) -> bool needs { std.sys.Fs } {
+    let dir = folder(s)
+    let any = false
+    for f in try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => return false } {
+        if !f.name.ends_with(".txt") { continue }
+        let text = redlight.disk.read(dir, f.name) ?? ""
+        let _ = redlight.disk.remove("$dir/${f.name}")
+        if f.name == "schijf.txt" { disk(mut s.plugins.storage, text) } else if f.name == "los.txt" { loose(mut s.plugins.storage, s.home, text) } else { learn(mut s.plugins.storage, text) }
+        any = true
+    }
+    any
+}
+
+/// De regel van `df`: naam, totaal, gebruikt en vrij, in kB.
+fn disk(mut d: Data, text: str) {
+    let parts: Vec<str> = [p.clone() for p in std.text.split(text, " ") if p.len() > 0]
+    if parts.len() < 4 { d.total = 1; return }
+    d.total = redlight.tool.number(parts[1]) * 1024
+    d.free = redlight.tool.number(parts[3]) * 1024
+    // macOS zelf en de reservekopieën tellen zo ook mee.
+    d.used = if d.total > d.free { d.total - d.free } else { 0 }
+}
+
+/// Tekent opnieuw en houdt dezelfde regel gekozen, behalve bovenaan.
+fn renew(mut s: redlight.State) {
+    let chosen: Option<redlight.Act> = if s.selected > 0 && s.selected < s.rows.len() { .Some(s.rows[s.selected].act.clone()) } else { .None }
+    redlight.refresh(mut s)
+    let .Some(a) = chosen else { return }
+    for i in 0..s.rows.len() { if s.rows[i].act == a { s.selected = i } }
+    if !s.scrolled { redlight.follow(mut s) }
+}
+
+/// Wat er in de map in beeld zit, het grootste eerst.
+fn listed(s: redlight.State) -> Vec<File> {
+    let d = s.plugins.storage
+    let out: Vec<File> = []
+    let roots: Vec<str> = if d.at.len() > 0 { [d.at.clone()] } else { [s.home.clone(), "${s.home}/Library", "/"] }
+    for r in roots {
+        for p in d.inside.lookup(r) ?? [] { out.push(File { path: p.clone(), bytes: d.sizes.lookup(p) ?? 0 }) }
+        for f in d.files.lookup(r) ?? [] { out.push(f.clone()) }
+    }
+    std.slice.sort_by(mut out, |a: File, b: File| -> std.Ordering { if a.bytes > b.bytes { .Less } else if a.bytes < b.bytes { .Greater } else if a.path < b.path { .Less } else { .Greater } })
+    out
+}
+
+fn is_file(d: Data, path: str) -> bool { !d.sizes.contains(path) }
+
+/// Een pad onder je thuismap, kort geschreven.
+fn short(s: redlight.State, path: str) -> str { if path.starts_with("${s.home}/") { "~${path[s.home.len()..path.len()]}" } else { path.clone() } }
+
+fn side(bytes: u64, whole: u64) -> redlight.Side {
+    .Meters { list: [redlight.Meter { text: redlight.preview.size(bytes), level: if whole > 0 { (bytes.to_f64() / whole.to_f64()).to_f32() } else { 0.0 }, color: BLUE }] }
+}
+
+fn spare(s: redlight.State) -> Vec<redlight.Row> {
+    let d = s.plugins.storage
+    let l = s.lang
+    let out: Vec<redlight.Row> = []
+    for x in SPARE {
+        let path = "${s.home}/${x.0}"
+        let bytes = d.sizes.lookup(path) ?? 0
+        if bytes < 100 * MB { continue }
+        out.push(redlight.Row { icon: .Symbol { name: "sparkles" }, title: l.say(x.1, x.2), detail: l.say("wordt vanzelf opnieuw gemaakt", "recreated automatically"), kind: "", act: act(.Clean { path: path.clone() }), key: "weg $path", side: side(bytes, d.used) })
+    }
+    let aged: u64 = 0
+    for f in d.old { aged += f.bytes }
+    if aged > 100 * MB { out.push(redlight.Row { icon: .Symbol { name: "arrow.down.circle" }, title: l.say("Oude downloads", "Old Downloads"), detail: l.say("${d.old.len()} van langer dan 90 dagen geleden", "${d.old.len()} from over 90 days ago"), kind: "", act: act(.Old), key: "weg oud", side: side(aged, d.used) }) }
+    if (d.sizes.lookup("${s.home}/Library/Developer/CoreSimulator") ?? 0) > 100 * MB { out.push(redlight.Row { icon: .Symbol { name: "iphone" }, title: l.say("Onbruikbare iOS-simulators", "Unavailable iOS Simulators"), detail: l.say("waarvan de iOS-versie weg is", "whose iOS version is gone"), kind: "", act: act(.Sims), key: "weg sims" }) }
+    out
+}
+
+pub fn rows(s: redlight.State) -> Vec<redlight.Row> {
+    let d = s.plugins.storage
+    let l = s.lang
+    let typed = std.text.lower(std.text.trim(s.text))
+    let out: Vec<redlight.Row> = []
+    if d.at.len() == 0 {
+        for r in move spare(s) { if std.text.lower(r.title).contains(typed) { out.push(move r) } }
+        if out.len() > 0 { out[0].head = l.say("Kan weg", "Can Go") }
+    }
+    let busy = if d.scan is .Some(_) { l.say(" · nog aan het meten…", " · still measuring…") } else { "" }
+    let head = if d.at.len() > 0 { "${short(s, d.at)}$busy" } else { l.say("${redlight.preview.size(d.free)} vrij van ${redlight.preview.size(d.total)}$busy", "${redlight.preview.size(d.free)} free of ${redlight.preview.size(d.total)}$busy") }
+    let whole = if d.at.len() > 0 { d.sizes.lookup(d.at) ?? 0 } else { d.used }
+    let shown: u64 = 0
+    for f in listed(s) {
+        let name = redlight.spotlight.file_name(f.path)
+        if !std.text.lower(name).contains(typed) { continue }
+        if shown >= MOST { break }
+        let loose = is_file(d, f.path)
+        out.push(redlight.Row {
+            icon: .File { path: f.path.clone() }, title: name, detail: if d.at.len() == 0 && f.path.starts_with("${s.home}/Library/") { "~/Library" } else { "" }, kind: ""
+            act: if loose { act(.Show { path: f.path.clone() }) } else { act(.Open { path: f.path.clone() }) }, key: "map ${f.path}", side: side(f.bytes, whole), head: if shown == 0 { head.clone() } else { "" }
+        })
+        shown += 1
+    }
+    if !s.sees_all && d.at.len() == 0 && typed.len() == 0 { out.push(redlight.Row { icon: .Symbol { name: "lock.open" }, title: l.say("Ook Downloads, Documenten en foto's meten", "Measure Downloads, Documents and Photos too"), detail: l.say("via Volledige schijftoegang", "via Full Disk Access"), kind: "", act: .Link { url: "${redlight.PRIVACY}AllFiles" } }) }
+    out
+}
+
+pub fn face(s: redlight.State) -> redlight.Face {
+    redlight.Face { symbol: "internaldrive", hint: s.lang.say("Zoek in deze map…", "Search this folder…"), empty: if s.plugins.storage.scan is .Some(_) || s.plugins.storage.total == 0 || waits(s.plugins.storage) { s.lang.say("Meten…", "Measuring…") } else { s.lang.say("Niets groter dan 1 MB", "Nothing over 1 MB") } }
+}
+
+fn key(title: str, caps: Vec<str>, k: ui.KeyIn, cmd: bool, a: Act) -> redlight.Action {
+    redlight.Action { title: title.clone(), caps: caps.clone(), key: k, mods: ui.Mods { cmd }, msg: .Run { act: act(a) } }
+}
+
+pub fn actions(s: redlight.State, chosen: Option<redlight.Act>) -> Vec<redlight.Action> {
+    if s.page != PAGE { return [] }
+    let l = s.lang
+    let out: Vec<redlight.Action> = [key(l.say("Opnieuw meten", "Measure Again"), ["⌘", "R"], .Char { ch: 'r' }, true, .Scan)]
+    // Met tekst in het zoekveld horen de pijltjes bij die tekst.
+    let up = s.plugins.storage.at.len() > 0 && s.text.len() == 0
+    if up { out.push(redlight.Action { shown: false, ..key("", [], .Left, false, .Up) }) }
+    let .Some(.Plugin { act: .Storage { act: a } }) = chosen else { return out }
+    match a {
+        .Open { path } | .Show { path } => {
+            out.push(key(l.say("Weggooien", "Move to Trash"), ["⌘", "⌫"], .Backspace, true, .Trash { path: path.clone() }))
+            if a is .Open { .. } {
+                out.push(redlight.reveal_action(l, path))
+                if s.text.len() == 0 { out.push(redlight.Action { shown: false, ..key("", [], .Right, false, a) }) }
+            }
+            out.push(redlight.enter_action(if a is .Open { .. } { l.say("Openen", "Open") } else { l.say("Toon in Finder", "Show in Finder") }))
+        }
+        .Clean { .. } | .Old | .Sims => out.push(redlight.enter_action(l.say("Opruimen", "Clean Up")))
+        _ => {}
+    }
+    out
+}
+
+/// Of Redlight `path` mag weggooien: iets van jezelf, en geen map waar macOS of een app op rekent.
+pub fn may_go(home: str, path: str) -> bool {
+    if home.len() == 0 || !path.starts_with("$home/") { return false }
+    let parts = std.text.split(path[home.len() + 1..path.len()].clone(), "/")
+    for p in parts { if p == ".." || p == "." || p.len() == 0 { return false } }
+    if parts[0] == "Library" {
+        if parts.len() < 3 { return false }
+        return parts[1] == "Caches" || parts[1] == "Developer" || parts[1] == "Logs" || (parts[1] == "Application Support" && parts.len() > 3)
+    }
+    if parts.len() > 1 { return parts[0] != ".ssh" && parts[0] != ".Trash" && parts[0] != ".gnupg" }
+    for keep in ["Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", "Public", "Applications", ".Trash", ".ssh", ".gnupg", ".config"] { if parts[0] == keep { return false } }
+    true
+}
+
+/// Waar als de gebruiker dit nu voor de tweede keer kiest; anders komt `ask` onderin te staan.
+fn sure(mut s: redlight.State, what: str, ask: str) -> bool {
+    let yes = s.asked && s.plugins.storage.sure == what
+    s.asked = !yes
+    s.plugins.storage.sure = if yes { "" } else { what.clone() }
+    s.note = if yes { "" } else { ask.clone() }
+    yes
+}
+
+fn thrown(l: redlight.lang.Lang, bytes: u64, failed: u64) -> str {
+    let some = redlight.preview.size(bytes)
+    if failed > 0 { return l.say("$some staat in de prullenmand, $failed onderdelen niet: die zijn in gebruik of beveiligd", "$some is in the Trash; $failed items are in use or protected") }
+    l.say("$some staat in de prullenmand. De ruimte komt vrij als je die leegt", "$some is in the Trash. Empty it to free the space")
+}
+
+/// Legt alles in de prullenmand en onthoudt wat er weg is.
+fn throw(mut s: redlight.State, list: Vec<File>) needs { redlight.mac.Cf, redlight.mac.Objc } {
+    let (bytes, failed): (u64, u64) = (0, 0)
+    for f in list {
+        if may_go(s.home, f.path) && redlight.mac.trash(f.path) { bytes += f.bytes; lose(mut s.plugins.storage, f.path, f.bytes) } else { failed += 1 }
+    }
+    renew(mut s)
+    s.note = thrown(s.lang, bytes, failed)
+}
+
+fn go(mut s: redlight.State, path: str) {
+    s.plugins.storage.at = path.clone()
+    s.text = ""
+    s.note = ""
+    s.asked = false
+    s.selected = 0
+    redlight.rewind(mut s)
+    redlight.refresh(mut s)
+}
+
+/// Eén map terug. Onwaar aan het begin.
+pub fn up(mut s: redlight.State) -> bool {
+    let from = s.plugins.storage.at.clone()
+    if from.len() == 0 { return false }
+    let to = parent(from)
+    go(mut s, if to == s.home || to == "${s.home}/Library" || to == "/" { "" } else { to })
+    redlight.choose(mut s, act(.Open { path: from }))
+    true
+}
+
+pub fn run(mut s: redlight.State, a: Act) needs { redlight.mac.Cf, redlight.mac.Objc, std.sys.Fs } {
+    let l = s.lang
+    match a {
+        .Open { path } => { go(mut s, path); deeper(mut s, path) }
+        .Up => { let _ = up(mut s) }
+        .Show { path } => redlight.spotlight.reveal(path)
+        .Scan => { s.note = ""; scan(mut s); redlight.refresh(mut s) }
+        .Trash { path } => {
+            let name = redlight.spotlight.file_name(path)
+            if !may_go(s.home, path) { s.asked = false; s.note = l.say("$name hoort bij macOS of een app; verwijder dit zelf in Finder", "$name belongs to macOS or an app; delete it yourself in Finder"); return }
+            let bytes = s.plugins.storage.sizes.lookup(path) ?? 0
+            for f in s.plugins.storage.files.lookup(parent(path)) ?? [] { if f.path == path { bytes = f.bytes } }
+            if sure(mut s, path, l.say("Druk nog een keer op ⌘⌫ om $name (${redlight.preview.size(bytes)}) in de prullenmand te leggen", "Press ⌘⌫ again to move $name (${redlight.preview.size(bytes)}) to the Trash")) { throw(mut s, [File { path: path.clone(), bytes }]) }
+        }
+        .Clean { path } => {
+            if !sure(mut s, path, l.say("Druk nog een keer op ↩ om de inhoud in de prullenmand te leggen. Sluit eerst de apps die dit gebruiken", "Press ↩ again to move the contents to the Trash. Quit the apps that use it first")) { return }
+            let list: Vec<File> = []
+            for f in try { std.sys.Fs.list(path)? } catch { std.sys.IoError { .. } => { s.note = l.say("Deze map is niet te lezen", "This folder cannot be read"); return } } {
+                let at = "$path/${f.name}"
+                list.push(File { bytes: s.plugins.storage.sizes.lookup(at) ?? 0, path: at })
+            }
+            throw(mut s, list)
+        }
+        .Old => {
+            let n = s.plugins.storage.old.len()
+            if !sure(mut s, "oud", l.say("Druk nog een keer op ↩ om $n oude downloads in de prullenmand te leggen", "Press ↩ again to move $n old downloads to the Trash")) { return }
+            let list = std.mem.take(mut s.plugins.storage.old)
+            throw(mut s, list)
+        }
+        .Sims => {
+            if !sure(mut s, "sims", l.say("Druk nog een keer op ↩: deze simulators en hun gegevens zijn dan voorgoed weg", "Press ↩ again: these simulators and their data are then gone for good")) { return }
+            s.plugins.storage.sims.start(redlight.data_dir(s.home), "sims.txt", "exec /usr/bin/xcrun simctl delete unavailable", [])
+        }
+    }
+}
+
+pub fn halt(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc } {
+    if s.plugins.storage.scan is .Some(t) { t.forget() }
+    s.plugins.storage.scan = .None
+    s.plugins.storage.loose.stop()
+    s.plugins.storage.aged.stop()
+}

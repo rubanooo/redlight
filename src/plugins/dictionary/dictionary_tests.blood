@@ -1,0 +1,25 @@
+namespace redlight.dictionary
+
+test "zet elke betekenis op een eigen regel" {
+    assert laid_out("a noun 1 b: with 3 c • d 2 e ORIGIN f") == "a noun\n\n1 b: with 3 c\n• d\n\n2 e\n\nORIGIN f"
+}
+
+test "toont het gevonden woord als tekst" {
+    let s = redlight.State { visible: true, page: PAGE, text: "fiets" }
+    assert pace(s) > 0
+    s.plugins.dictionary = Data { word: "fiets", text: "fiets vervoermiddel met twee wielen" }
+    redlight.refresh(mut s)
+    let .Some(p) = s.paper else { assert false; return }
+    assert p.title == "fiets" && p.lines.len() == 1 && pace(s) == 0 && redlight.actions(s).len() == 2
+    s.plugins.dictionary.text = ""
+    redlight.refresh(mut s)
+    let .Some(none) = s.paper else { assert false; return }
+    assert none.hint == "“fiets” staat niet in je woordenboeken"
+}
+
+test "vraagt om een betekenis vanuit het zoeken" {
+    let s = redlight.State { visible: true, text: "betekenis van Fiets" }
+    redlight.refresh(mut s)
+    assert s.rows[0].act == act(.Look { word: "Fiets" })
+    assert leads(s, "define ").len() == 0 && leads(s, "fiets").len() == 0
+}

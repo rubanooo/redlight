@@ -1,0 +1,16 @@
+namespace redlight.ports
+
+const TEXT: str = "p120\ncnode\nf20\nn127.0.0.1:3000\nf21\nn[::1]:3000\np88\ncControl\\x20Center\nf9\nn*:5000\nf10\nn*:80\n"
+
+test "leest wie waar luistert" {
+    let list = parse(TEXT)
+    assert list == [Port { number: 80, pid: 88, name: "Control Center", open: true }, Port { number: 3000, pid: 120, name: "node" }, Port { number: 5000, pid: 88, name: "Control Center", open: true }]
+}
+
+test "zoekt op poort en op programma" {
+    let s = redlight.State { visible: true, page: PAGE, text: "node" }
+    s.plugins.ports.list = parse(TEXT)
+    redlight.refresh(mut s)
+    assert s.rows.len() == 1 && s.rows[0].title == "3000" && s.rows[0].kind == "alleen deze Mac"
+    assert leads(s, "poort 3000").len() == 1 && leads(s, "poort 99999").len() == 0 && leads(s, "poort x").len() == 0 && leads(s, "sport 30").len() == 0
+}

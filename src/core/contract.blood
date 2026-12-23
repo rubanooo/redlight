@@ -34,6 +34,8 @@ pub enum Icon {
     File { path: str }
     Symbol { name: str }
     Emoji { text: str }
+    /// Een vlakje in deze kleur, 0xRRGGBB.
+    Swatch { color: u32 }
 }
 
 /// Wat er rechts op een regel staat.

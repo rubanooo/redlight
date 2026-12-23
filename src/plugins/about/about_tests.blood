@@ -1,0 +1,12 @@
+namespace redlight.about
+
+test "toont wat er bekend is, met kopjes" {
+    let s = redlight.State { visible: true, page: PAGE, now: 200_000 }
+    parse(mut s.plugins.about, "model\tMacBook Pro\nchip\tApple M5\nkernen\t10\nbeeld\t\ngeheugen\t25769803776\nstart\t100000\nserie\tABC123\nDesignCapacity\t6000\nNominalChargeCapacity\t5700\nCycleCount\t42\nCurrentCapacity\t80\nIsCharging\tNo\nExternalConnected\tNo\nTimeRemaining\t65535\nip\t10.0.0.5\n")
+    redlight.refresh(mut s)
+    let list = ["${r.head}|${r.title}|${r.kind}" for r in s.rows]
+    assert list == ["Mac|Model|MacBook Pro", "|Chip|Apple M5, 10 kernen", "|Geheugen|24 GB", "|Serienummer|ABC123", "|Staat aan sinds|1 dag en 3 uur", "Accu|Lading|80%", "|Conditie|95%", "|Laadcycli|42", "Netwerk|IP-adres|10.0.0.5"]
+    s.text = "serie"
+    redlight.refresh(mut s)
+    assert s.rows.len() == 1 && s.rows[0].act == .Copy { text: "ABC123" } && s.rows[0].head == "Mac"
+}

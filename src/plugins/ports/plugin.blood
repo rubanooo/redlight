@@ -1,0 +1,140 @@
+/// Poorten als plugin: welk programma luistert waar, en het zo nodig afsluiten.
+namespace redlight.ports
+
+@derive(Eq)
+pub struct Port {
+    pub number: u64
+    pub pid: i32
+    pub name: str
+    pub about: str = ""
+    /// Ook bereikbaar voor andere apparaten in het netwerk.
+    pub open: bool = false
+}
+
+pub struct Data {
+    pub list: Vec<Port> = []
+    pub read: bool = false
+    job: redlight.tool.Tool = redlight.tool.Tool {}
+    sure: i32 = 0
+    /// Wie er al netjes gevraagd is om te stoppen; daarna helpt alleen forceren.
+    told: Vec<i32> = []
+}
+
+@derive(Copy, Eq)
+pub enum Act { Close { pid: i32, port: u64 }, Find { port: u64 } }
+
+const PAGE: redlight.Page = .Plugin { id: .Ports }
+const LOOK: str = "/usr/sbin/lsof +c 0 -nP -iTCP -sTCP:LISTEN -F pcn; true"
+
+fn act(a: Act) -> redlight.Act { .Plugin { act: .Ports { act: a } } }
+
+pub fn info() -> redlight.plugins.Info {
+    redlight.plugins.Info {
+        key: "ports", symbol: "powerplug", name: redlight.lang.Name { nl: "Poorten", en: "Ports" }
+        about: redlight.lang.Name { nl: "zien en afsluiten wat op een poort luistert", en: "see and stop what listens on a port" }
+    }
+}
+
+pub fn commands() -> Vec<redlight.keys.Command> {
+    [redlight.keys.Command { id: "ports", title: "Open poorten bekijken", en: "View Open Ports", symbol: "powerplug", act: .Toggle { page: PAGE }, also: "poort|port|localhost|server|luistert|listen|lsof|kill port" }]
+}
+
+/// Leest de regels van `lsof -F`: `p` is het proces, `c` de naam, `n` een adres met poort.
+pub fn parse(text: str) -> Vec<Port> {
+    let out: Vec<Port> = []
+    let pid: i32 = 0
+    let name: str = ""
+    for line in std.text.split(text, "\n") {
+        if line.len() < 2 { continue }
+        let rest = line[1..line.len()].clone()
+        if line.starts_with("p") { pid = redlight.tool.number(rest).to_i32(); name = "" }
+        if line.starts_with("c") { name = std.text.replace(rest, "\\x20", " ") }
+        if !line.starts_with("n") { continue }
+        let cut = std.text.split(rest, ":")
+        let number = redlight.tool.number(cut[cut.len() - 1])
+        if number == 0 { continue }
+        let open = !(rest.starts_with("127.") || rest.starts_with("[::1]"))
+        // IPv4 en IPv6 staan er los in.
+        let known = false
+        for i in 0..out.len() { if out[i].number == number && out[i].pid == pid { known = true; if open { out[i].open = true } } }
+        if !known { out.push(Port { number, pid, name: name.clone(), open }) }
+    }
+    std.slice.sort_by(mut out, |a: Port, b: Port| -> std.Ordering { if a.number < b.number { .Less } else if a.number > b.number { .Greater } else { .Equal } })
+    out
+}
+
+fn port_row(s: redlight.State, p: Port) -> redlight.Row {
+    redlight.Row { icon: .Symbol { name: if p.open { "network" } else { "powerplug" } }, title: "${p.number}", detail: if p.about.len() > 0 { "${p.name} · ${p.about}" } else { p.name.clone() }, kind: if p.open { s.lang.say("hele netwerk", "whole network") } else { s.lang.say("alleen deze Mac", "this Mac only") }, act: act(.Close { pid: p.pid, port: p.number }), key: "poort ${p.number} ${p.pid}" }
+}
+
+/// Bovenaan de zoekresultaten: "poort 3000" of "port 3000".
+pub fn leads(s: redlight.State, text: str) -> Vec<redlight.Row> {
+    let words: Vec<str> = [w.clone() for w in std.text.split(std.text.lower(text), " ") if w.len() > 0]
+    if words.len() != 2 || (words[0] != "poort" && words[0] != "port") { return [] }
+    let port = redlight.tool.number(words[1])
+    if "$port" != words[1] || port == 0 || port > 65_535 { return [] }
+    [redlight.Row { icon: .Symbol { name: "powerplug" }, title: s.lang.say("Wat luistert op poort $port", "What listens on port $port"), detail: "", kind: s.lang.say("Poorten", "Ports"), act: act(.Find { port }), key: "poort" }]
+}
+
+pub fn rows(s: redlight.State) -> Vec<redlight.Row> {
+    let typed = std.text.lower(std.text.trim(s.text))
+    [port_row(s, p) for p in s.plugins.ports.list if std.text.lower("${p.number} ${p.name} ${p.about}").contains(typed)]
+}
+
+pub fn face(s: redlight.State) -> redlight.Face {
+    redlight.Face { symbol: "powerplug", hint: s.lang.say("Zoek op poort of programma…", "Search by port or program…"), empty: if s.plugins.ports.read { s.lang.say("Hier luistert niets", "Nothing is listening here") } else { s.lang.say("Zoeken…", "Searching…") } }
+}
+
+pub fn actions(s: redlight.State, chosen: Option<redlight.Act>) -> Vec<redlight.Action> {
+    let .Some(.Plugin { act: .Ports { act: a } }) = chosen else { return [] }
+    let l = s.lang
+    match a {
+        .Find { .. } => [redlight.enter_action(l.say("Bekijken", "View"))]
+        .Close { pid, port } => [
+            redlight.Action { title: l.say("Open in browser", "Open in Browser"), caps: ["⌘", "↩"], key: .Enter, mods: ui.Mods { cmd: true }, msg: .Run { act: .Link { url: "http://localhost:$port" } } }
+            redlight.enter_action(if s.plugins.ports.told.contains(pid) { l.say("Forceer", "Force Quit") } else { l.say("Afsluiten", "Quit") })
+        ]
+    }
+}
+
+fn look(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc } { s.plugins.ports.job.start(redlight.data_dir(s.home), "poorten.txt", LOOK, []) }
+
+pub fn opened(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc } { s.plugins.ports.told = []; look(mut s) }
+
+pub fn run(mut s: redlight.State, a: Act, mut cmds: ui.Cmds<redlight.Msg>) needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc, redlight.mac.Libc, std.sys.Fs, std.sys.Clock } {
+    let l = s.lang
+    match a {
+        .Find { port } => { redlight.show(mut s, PAGE, mut cmds); s.text = "$port"; redlight.refresh(mut s) }
+        .Close { pid, port } => {
+            let name: str = ""
+            for p in s.plugins.ports.list { if p.pid == pid { name = p.name.clone() } }
+            let hard = s.plugins.ports.told.contains(pid)
+            let yes = s.asked && s.plugins.ports.sure == pid
+            s.asked = !yes
+            s.plugins.ports.sure = if yes { 0 } else { pid }
+            if !yes { s.note = if hard { l.say("$name stopt niet. Druk nog een keer op ↩ om te forceren", "$name is not quitting. Press ↩ again to force it") } else { l.say("Druk nog een keer op ↩ om $name op poort $port af te sluiten", "Press ↩ again to quit $name on port $port") }; return }
+            // Eerst netjes (15), en pas als dat niet hielp hard (9).
+            let ok = pid > 1 && redlight.mac.Libc.kill(pid, if hard { 9 } else { 15 }) == 0
+            if ok && !hard { s.plugins.ports.told.push(pid) }
+            s.note = if ok { l.say("$name wordt afgesloten", "Quitting $name") } else { l.say("$name is van macOS of een andere gebruiker en blijft open", "$name belongs to macOS or another user and stays open") }
+        }
+    }
+}
+
+pub fn pace(s: redlight.State) -> u64 { if s.plugins.ports.job.busy() { 30 } else if s.visible && s.page == PAGE { 1500 } else { 0 } }
+
+pub fn work(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc, redlight.mac.Libc, std.sys.Fs } {
+    if !s.plugins.ports.job.busy() { if s.visible && s.page == PAGE { look(mut s) }; return }
+    let .Some(o) = s.plugins.ports.job.take() else { return }
+    let list = parse(o.text)
+    for p in mut list { p.about = redlight.activity.purpose(s.lang, redlight.activity.arguments(p.pid), s.home) }
+    let same = s.plugins.ports.read && list == s.plugins.ports.list
+    s.plugins.ports.list = list
+    s.plugins.ports.read = true
+    if same || !s.visible || s.page != PAGE { return }
+    let chosen: Option<redlight.Act> = if s.selected > 0 && s.selected < s.rows.len() { .Some(s.rows[s.selected].act.clone()) } else { .None }
+    redlight.refresh(mut s)
+    if chosen is .Some(a) { for i in 0..s.rows.len() { if s.rows[i].act == a { s.selected = i } } }
+}
+
+pub fn halt(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc } { s.plugins.ports.job.stop() }

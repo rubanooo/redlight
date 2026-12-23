@@ -27,6 +27,9 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
     <key>CFBundleVersion</key><string>1</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>NSAppleEventsUsageDescription</key><string>Redlight uses this for system commands such as emptying the Trash, dark mode and restarting.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key><string>Redlight uses this to connect and disconnect your Bluetooth devices.</string>
+    <key>NSLocationUsageDescription</key><string>macOS only shows the names of Wi-Fi networks to apps that may use your location. Redlight does not use or store the location itself.</string>
+    <key>NSLocationWhenInUseUsageDescription</key><string>macOS only shows the names of Wi-Fi networks to apps that may use your location. Redlight does not use or store the location itself.</string>
     <key>LSUIElement</key><true/>
     <key>LSAppNapIsDisabled</key><true/>
     <key>NSHighResolutionCapable</key><true/>

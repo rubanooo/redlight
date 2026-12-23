@@ -1,0 +1,51 @@
+namespace redlight.clock
+
+test "leest hoe lang een timer duurt" {
+    let list: Vec<(str, i64, u64)> = [("10", 600, 1), ("10 min pasta", 600, 2), ("90 sec", 90, 2), ("1u30", 5400, 1), ("1u30m thee", 5400, 1), ("1 uur 15 min", 4500, 4), ("5:30 ei", 330, 1), ("1,5 uur", 5400, 2), ("20m", 1200, 1)]
+    for x in list { assert length(pieces(x.0)) == .Some((x.1, x.2)) }
+    for bad in ["pasta", "0", "min 10", "10x", "99999 uur"] { assert length(pieces(bad)) is .None }
+}
+
+fn sample() -> redlight.State {
+    // 2023-11-14 22:13:20 UTC
+    let s = redlight.State { visible: true, page: PAGE, now: 1_700_000_000 }
+    s.plugins.clock.here = 3600
+    s.plugins.clock.zones = [if i == 4 { 32_400 } else if i == 2 { 0 - 18_000 } else { 3600 } for i in 0..CITIES.len]
+    s
+}
+
+test "een wekker gaat vandaag of morgen af" {
+    let s = sample()
+    assert hours(s.now, 3600) == "23:13"
+    let today = leads(s, "wekker 23:30")
+    assert today.len() == 1 && today[0].act == act(.Start { ends: 1_700_000_000 + 1000, seconds: 0, name: "", wake: true })
+    let morning = leads(s, "wekker om 7:30 opstaan")
+    assert morning[0].title == "Wekker om 7:30" && morning[0].act == act(.Start { ends: 1_700_000_000 + 29_800, seconds: 0, name: "opstaan", wake: true })
+    assert leads(s, "wekker 25:00").len() == 0
+}
+
+test "zegt hoe laat het elders is" {
+    let s = sample()
+    let r = leads(s, "tijd in tokio")
+    assert r.len() == 1 && r[0].title == "Tokio" && r[0].kind == "7:13" && r[0].detail == "morgen · 8 uur later"
+    let n = leads(s, "time in new york")
+    assert n[0].kind == "17:13" && n[0].detail == "6 uur vroeger"
+}
+
+test "timers gaan op volgorde af" {
+    let s = sample()
+    add(mut s.plugins.clock, Timer { ends: s.now + 60, name: "b" })
+    add(mut s.plugins.clock, Timer { ends: s.now + 5, name: "a" })
+    redlight.refresh(mut s)
+    assert s.rows[0].title == "a" && s.rows[0].kind == "0:05" && s.rows[2].title == "Stopwatch" && s.rows[3].head == "Wereldtijd"
+    assert due(mut s.plugins.clock, s.now).len() == 0
+    let done = due(mut s.plugins.clock, s.now + 5)
+    assert done.len() == 1 && done[0].name == "a" && s.plugins.clock.timers.len() == 1
+}
+
+test "de tijdzones bestaan op deze Mac" {
+    provide { redlight.mac.Cf, redlight.mac.Objc } {
+        assert redlight.mac.zone_offset("Asia/Tokyo") == .Some(32_400)
+        for c in CITIES { assert redlight.mac.zone_offset(c.2) is .Some(_) }
+    }
+}

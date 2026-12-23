@@ -1,0 +1,153 @@
+/// Wifi als plugin: netwerken in de buurt, wisselen, en wifi aan of uit.
+namespace redlight.wifi
+
+@derive(Eq)
+pub struct Network { pub name: str, pub bars: u64, pub locked: bool, pub known: bool }
+
+pub struct Data {
+    pub card: str = ""
+    pub on: bool = true
+    pub current: str = ""
+    /// Netwerken die deze Mac kent, in de volgorde van macOS.
+    pub known: Vec<str> = []
+    pub near: Vec<redlight.mac.Air> = []
+    /// Of macOS de namen van netwerken geeft; dat hangt aan Locatievoorzieningen.
+    pub named: bool = false
+    read: bool = false
+    look: redlight.tool.Tool = redlight.tool.Tool {}
+    job: redlight.tool.Tool = redlight.tool.Tool {}
+}
+
+@derive(Eq)
+pub enum Act { Join { name: str }, Power }
+
+const PAGE: redlight.Page = .Plugin { id: .Wifi }
+const PANE: str = "x-apple.systempreferences:com.apple.wifi-settings-extension"
+
+/// De netwerkkaart, aan of uit, en daarna elk bekend netwerk op een eigen regel.
+const LOOK: str = "n=$(/usr/sbin/networksetup -listallhardwareports | /usr/bin/awk '/^Hardware Port: (Wi-Fi|AirPort)/{getline; print $2; exit}'); [ -n \"$$n\" ] || exit 1; echo \"$$n\"; case \"$(/usr/sbin/networksetup -getairportpower \"$$n\")\" in *On) echo aan;; *) echo uit;; esac; /usr/sbin/networksetup -listpreferredwirelessnetworks \"$$n\" | /usr/bin/tail -n +2 | /usr/bin/sed 's/^[[:space:]]*//'"
+
+fn act(a: Act) -> redlight.Act { .Plugin { act: .Wifi { act: a.clone() } } }
+
+pub fn info() -> redlight.plugins.Info {
+    redlight.plugins.Info {
+        key: "wifi", symbol: "wifi", name: redlight.lang.Name { nl: "Wifi", en: "Wi-Fi" }
+        about: redlight.lang.Name { nl: "van netwerk wisselen, aan en uit", en: "switch networks, on and off" }
+    }
+}
+
+pub fn commands() -> Vec<redlight.keys.Command> {
+    [redlight.keys.Command { id: "wifi", title: "Wifi bekijken", en: "View Wi-Fi", symbol: "wifi", act: .Toggle { page: PAGE }, also: "wifi|wi-fi|netwerk|network|internet|hotspot|draadloos|wireless" }]
+}
+
+pub fn parse(mut d: Data, text: str) {
+    let lines: Vec<str> = [x.clone() for x in std.text.split(text, "\n") if x.len() > 0]
+    d.read = true
+    if lines.len() < 2 { d.card = ""; return }
+    d.card = lines[0].clone()
+    d.on = lines[1] == "aan"
+    d.known = lines.slice(2, lines.len())
+}
+
+/// Sterkte in dBm als één tot drie streepjes.
+fn bars(power: i64) -> u64 { if power >= -60 { 3 } else if power >= -75 { 2 } else { 1 } }
+
+/// Eén regel per naam: het huidige netwerk eerst, dan wat je kent, dan de sterkste.
+pub fn networks(d: Data) -> Vec<Network> {
+    let out: Vec<Network> = []
+    let air: Vec<redlight.mac.Air> = [a.clone() for a in d.near if a.name.len() > 0]
+    std.slice.sort_by(mut air, |a: redlight.mac.Air, b: redlight.mac.Air| -> std.Ordering { if a.power > b.power { .Less } else if a.power < b.power { .Greater } else { .Equal } })
+    for round in 0..3u64 {
+        for a in air {
+            let familiar = d.known.contains(a.name)
+            let now = a.name == d.current
+            if (round == 0) != now || (round == 1 && !familiar) { continue }
+            let there = false
+            for n in out { if n.name == a.name { there = true } }
+            if !there { out.push(Network { name: a.name.clone(), bars: bars(a.power), locked: a.locked, known: familiar }) }
+        }
+    }
+    // Zonder namen uit de lucht blijven de bekende netwerken over.
+    if air.len() == 0 { for n in d.known { out.push(Network { name: n.clone(), bars: 0, locked: true, known: true }) } }
+    out
+}
+
+pub fn rows(s: redlight.State) -> Vec<redlight.Row> {
+    let d = s.plugins.wifi
+    let l = s.lang
+    let typed = std.text.lower(std.text.trim(s.text))
+    let out: Vec<redlight.Row> = []
+    if d.on && d.card.len() > 0 {
+        for n in networks(d) {
+            if !std.text.lower(n.name).contains(typed) { continue }
+            let now = n.name == d.current
+            let detail = if now { "" } else if n.known { l.say("bekend", "known") } else if !n.locked { l.say("zonder wachtwoord", "no password") } else { "" }
+            out.push(redlight.Row {
+                icon: .Symbol { name: if n.bars == 0 || n.bars == 3 { "wifi" } else if n.bars == 2 { "wifi" } else { "wifi.exclamationmark" } }, title: n.name.clone(), detail
+                kind: if now { l.say("Verbonden", "Connected") } else if n.bars == 1 { l.say("zwak", "weak") } else { "" }, act: act(.Join { name: n.name.clone() }), key: "wifi ${n.name}"
+                head: if out.len() > 0 { "" } else if d.named { l.say("In de buurt", "Nearby") } else { l.say("Bekende netwerken", "Known Networks") }
+            })
+        }
+    }
+    if d.card.len() > 0 && std.text.lower("wifi uit aan off on").contains(typed) { out.push(redlight.Row { icon: .Symbol { name: "power" }, title: "Wifi", detail: "", kind: "", act: act(.Power), side: .Switch { on: d.on } }) }
+    if d.read && !d.named && typed.len() == 0 { out.push(redlight.Row { icon: .Symbol { name: "location" }, title: l.say("Netwerken in de buurt tonen", "Show Nearby Networks"), detail: l.say("via Locatievoorzieningen", "via Location Services"), kind: "", act: .Link { url: "${redlight.PRIVACY}LocationServices" } }) }
+    if typed.len() == 0 { out.push(redlight.Row { icon: .Symbol { name: "gearshape" }, title: l.say("Wifi-instellingen van macOS", "macOS Wi-Fi Settings"), detail: "", kind: "", act: .Link { url: PANE } }) }
+    out
+}
+
+pub fn face(s: redlight.State) -> redlight.Face {
+    redlight.Face { symbol: "wifi", hint: s.lang.say("Welk netwerk…", "Which network…"), empty: if s.plugins.wifi.read { s.lang.say("Geen netwerk gevonden", "No network found") } else { s.lang.say("Zoeken…", "Searching…") } }
+}
+
+pub fn actions(s: redlight.State, chosen: Option<redlight.Act>) -> Vec<redlight.Action> {
+    let .Some(.Plugin { act: .Wifi { act: a } }) = chosen else { return [] }
+    let l = s.lang
+    [redlight.enter_action(match a { .Join { .. } => l.say("Verbinden", "Connect"), .Power => if s.plugins.wifi.on { l.say("Uitzetten", "Turn Off") } else { l.say("Aanzetten", "Turn On") } })]
+}
+
+/// Leest de netwerken om ons heen; dat doet macOS toch al, dus dit kost niets.
+fn sniff(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc } {
+    let (current, near) = redlight.mac.air()
+    s.plugins.wifi.current = current
+    s.plugins.wifi.near = near
+    s.plugins.wifi.named = false
+    for a in s.plugins.wifi.near { if a.name.len() > 0 { s.plugins.wifi.named = true } }
+}
+
+fn look(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc } { s.plugins.wifi.look.start(redlight.data_dir(s.home), "wifi.txt", LOOK, []) }
+
+pub fn opened(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc } { redlight.mac.ask_location(); sniff(mut s); look(mut s) }
+
+pub fn run(mut s: redlight.State, a: Act) needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc } {
+    let d = s.plugins.wifi
+    if d.job.busy() || d.card.len() == 0 { return }
+    let dir = redlight.data_dir(s.home)
+    match a {
+        .Power => s.plugins.wifi.job.start(dir, "wifi-actie.txt", "exec /usr/sbin/networksetup -setairportpower \"$1\" \"$2\"", [d.card.clone(), if d.on { "off" } else { "on" }])
+        .Join { name } => {
+            if name == d.current { return }
+            for n in networks(d) {
+                // Het wachtwoord vraagt macOS zelf; Redlight hoeft het nooit te zien.
+                if n.name == name && n.locked && !n.known { let _ = redlight.spotlight.open_link(PANE); redlight.hide(mut s); return }
+            }
+            s.note = s.lang.say("Verbinden met $name…", "Connecting to $name…")
+            s.plugins.wifi.job.start(dir, "wifi-actie.txt", "exec /usr/sbin/networksetup -setairportnetwork \"$1\" \"$2\"", [d.card.clone(), name.clone()])
+        }
+    }
+}
+
+pub fn pace(s: redlight.State) -> u64 { if s.plugins.wifi.look.busy() || s.plugins.wifi.job.busy() { 50 } else if s.visible && s.page == PAGE { 3000 } else { 0 } }
+
+pub fn work(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc, std.sys.Fs } {
+    if s.plugins.wifi.look.take() is .Some(o) { parse(mut s.plugins.wifi, o.text) }
+    if s.plugins.wifi.job.take() is .Some(o) {
+        // networksetup meldt een fout alleen in tekst.
+        s.note = if o.ok && std.text.trim(o.text).len() == 0 { "" } else { s.lang.say("Verbinden lukte niet. Probeer het via de wifi-instellingen van macOS", "Could not connect. Try the macOS Wi-Fi settings") }
+        look(mut s)
+    }
+    if !(s.visible && s.page == PAGE) { return }
+    if !s.plugins.wifi.look.busy() && !s.plugins.wifi.job.busy() { sniff(mut s) }
+    redlight.refresh(mut s)
+}
+
+pub fn halt(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc } { s.plugins.wifi.look.stop(); s.plugins.wifi.job.stop() }

@@ -1,0 +1,129 @@
+/// Bluetooth als plugin: gekoppelde apparaten verbinden, verbreken en hun batterij zien.
+namespace redlight.bluetooth
+
+@derive(Eq)
+pub struct Device { pub address: str, pub name: str, pub on: bool, pub kind: str, pub battery: str }
+
+pub struct Data {
+    pub on: bool = true
+    pub list: Vec<Device> = []
+    read: bool = false
+    look: redlight.tool.Tool = redlight.tool.Tool {}
+    job: redlight.tool.Tool = redlight.tool.Tool {}
+    /// Het apparaat waar `job` mee bezig is.
+    busy: str = ""
+}
+
+@derive(Eq)
+pub enum Act { Connect { address: str }, Drop { address: str }, Power }
+
+const PAGE: redlight.Page = .Plugin { id: .Bluetooth }
+
+/// Leest de lijst zonder toestemming nodig te hebben: een regel met `aan` of `uit`, en dan een regel per apparaat.
+const LOOK: str = "exec /usr/bin/osascript -l JavaScript -e 'var a = Application.currentApplication(); a.includeStandardAdditions = true; var d = JSON.parse(a.doShellScript(\"/usr/sbin/system_profiler SPBluetoothDataType -json\")).SPBluetoothDataType[0], out = [(d.controller_properties || {}).controller_state == \"attrib_on\" ? \"aan\" : \"uit\"]; [[\"device_connected\", 1], [\"device_not_connected\", 0]].forEach(function (g) { (d[g[0]] || []).forEach(function (x) { Object.keys(x).forEach(function (n) { var v = x[n], b = []; [[\"device_batteryLevelMain\", \"\"], [\"device_batteryLevelLeft\", \"L \"], [\"device_batteryLevelRight\", \"R \"], [\"device_batteryLevelCase\", \"⌷ \"]].forEach(function (k) { if (v[k[0]]) b.push(k[1] + v[k[0]]) }); out.push([v.device_address, g[1], v.device_minorType || \"\", b.join(\" · \"), n.replace(/[\\t\\n]/g, \" \")].join(\"\\t\")) }) }) }); out.join(\"\\n\")'"
+
+/// Verbindt, verbreekt of schakelt. De eerste keer vraagt macOS of Redlight bluetooth mag gebruiken.
+const DO: str = "exec /usr/bin/osascript -l JavaScript -e 'function run(v) { ObjC.import(\"Foundation\"); $.NSBundle.bundleWithPath(\"/System/Library/Frameworks/IOBluetooth.framework\").load; if (v[0] == \"power\") { $.NSClassFromString(\"IOBluetoothHostController\").defaultController.setPowerState(v[1] == \"1\" ? 1 : 0); delay(1); return \"\" } var d = $.NSClassFromString(\"IOBluetoothDevice\").deviceWithAddressString(v[1]); var r = v[0] == \"on\" ? d.openConnection : d.closeConnection; if (r != 0) throw new Error(\"mislukt \" + r); delay(0.5); return \"\" }' \"$1\" \"$2\""
+
+fn act(a: Act) -> redlight.Act { .Plugin { act: .Bluetooth { act: a.clone() } } }
+
+pub fn info() -> redlight.plugins.Info {
+    redlight.plugins.Info {
+        key: "bluetooth", symbol: "dot.radiowaves.left.and.right", name: redlight.lang.Name { nl: "Bluetooth-apparaten", en: "Bluetooth Devices" }
+        about: redlight.lang.Name { nl: "koptelefoons en andere apparaten verbinden", en: "connect headphones and other devices" }
+    }
+}
+
+pub fn commands() -> Vec<redlight.keys.Command> {
+    [redlight.keys.Command { id: "bluetooth", title: "Bluetooth bekijken", en: "View Bluetooth", symbol: "dot.radiowaves.left.and.right", act: .Toggle { page: PAGE }, also: "bluetooth|airpods|koptelefoon|headphones|verbinden|connect|luidspreker|speaker" }]
+}
+
+/// Leest wat `LOOK` schreef.
+pub fn parse(mut d: Data, text: str) {
+    let rows = redlight.tool.cells(text)
+    if rows.len() == 0 { return }
+    d.read = true
+    d.on = rows[0][0] == "aan"
+    d.list = [Device { address: r[0].clone(), on: r[1] == "1", kind: r[2].clone(), battery: r[3].clone(), name: r[4].clone() } for r in rows if r.len() == 5]
+}
+
+fn symbol(d: Device) -> str {
+    let name = std.text.lower(d.name)
+    if name.contains("airpods max") { "airpodsmax" } else if name.contains("airpods pro") { "airpodspro" } else if name.contains("airpods") { "airpods" }
+    else if d.kind == "Headphones" || d.kind == "Headset" { "headphones" } else if d.kind == "Speaker" { "hifispeaker" } else if d.kind == "Keyboard" { "keyboard" }
+    else if d.kind == "Mouse" { "computermouse" } else if d.kind == "Gamepad" { "gamecontroller" } else if d.kind == "Printer" { "printer" } else if name.contains("phone") { "iphone" } else { "dot.radiowaves.left.and.right" }
+}
+
+fn device_row(s: redlight.State, d: Device) -> redlight.Row {
+    let l = s.lang
+    let state = if s.plugins.bluetooth.busy == d.address { l.say("bezig…", "working…") } else if d.on { l.say("Verbonden", "Connected") } else { "" }
+    redlight.Row { icon: .Symbol { name: symbol(d) }, title: d.name.clone(), detail: d.battery.clone(), kind: state, act: if d.on { act(.Drop { address: d.address.clone() }) } else { act(.Connect { address: d.address.clone() }) }, key: "bt ${d.address}" }
+}
+
+pub fn rows(s: redlight.State) -> Vec<redlight.Row> {
+    let d = s.plugins.bluetooth
+    let l = s.lang
+    let typed = std.text.lower(std.text.trim(s.text))
+    let out: Vec<redlight.Row> = []
+    if d.on { for on in [true, false] { for x in d.list { if x.on == on && std.text.lower(x.name).contains(typed) { out.push(device_row(s, x)) } } } }
+    if d.read && std.text.lower("bluetooth uit aan off on").contains(typed) { out.push(redlight.Row { icon: .Symbol { name: "power" }, title: "Bluetooth", detail: "", kind: "", act: act(.Power), side: .Switch { on: d.on } }) }
+    let _ = l
+    out
+}
+
+/// Bovenaan de zoekresultaten: een gekoppeld apparaat bij naam. De lijst is er pas als hij eens gelezen is.
+pub fn leads(s: redlight.State, text: str) -> Vec<redlight.Row> {
+    let typed = std.text.lower(text)
+    if typed.len() < 4 || !s.plugins.bluetooth.on { return [] }
+    let out: Vec<redlight.Row> = []
+    for d in s.plugins.bluetooth.list {
+        if !std.text.lower(d.name).contains(typed) || out.len() > 2 { continue }
+        let r = device_row(s, d)
+        if d.battery.len() == 0 { r.detail = if d.on { s.lang.say("bluetooth verbreken", "disconnect bluetooth") } else { s.lang.say("verbinden via bluetooth", "connect via bluetooth") } }
+        out.push(move r)
+    }
+    out
+}
+
+pub fn face(s: redlight.State) -> redlight.Face {
+    redlight.Face { symbol: "dot.radiowaves.left.and.right", hint: s.lang.say("Welk apparaat…", "Which device…"), empty: if s.plugins.bluetooth.read { s.lang.say("Geen gekoppeld apparaat gevonden", "No paired device found") } else { s.lang.say("Zoeken…", "Searching…") } }
+}
+
+pub fn actions(s: redlight.State, chosen: Option<redlight.Act>) -> Vec<redlight.Action> {
+    let .Some(.Plugin { act: .Bluetooth { act: a } }) = chosen else { return [] }
+    let l = s.lang
+    [redlight.enter_action(match a { .Connect { .. } => l.say("Verbinden", "Connect"), .Drop { .. } => l.say("Verbreken", "Disconnect"), .Power => if s.plugins.bluetooth.on { l.say("Uitzetten", "Turn Off") } else { l.say("Aanzetten", "Turn On") } })]
+}
+
+fn look(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc } { s.plugins.bluetooth.look.start(redlight.data_dir(s.home), "bluetooth.txt", LOOK, []) }
+
+pub fn opened(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc } { look(mut s) }
+
+pub fn run(mut s: redlight.State, a: Act) needs { redlight.mac.Cf, redlight.mac.Objc } {
+    if s.plugins.bluetooth.job.busy() { return }
+    let (word, value, name): (str, str, str) = match a {
+        .Connect { address } => ("on", address.clone(), address.clone())
+        .Drop { address } => ("off", address.clone(), address.clone())
+        .Power => ("power", if s.plugins.bluetooth.on { "0" } else { "1" }, "power")
+    }
+    s.plugins.bluetooth.busy = name
+    s.note = if a is .Power { "" } else if a is .Connect { .. } { s.lang.say("Verbinden…", "Connecting…") } else { s.lang.say("Verbreken…", "Disconnecting…") }
+    s.plugins.bluetooth.job.start(redlight.data_dir(s.home), "bluetooth-actie.txt", DO, [word, value])
+    redlight.refresh(mut s)
+}
+
+pub fn pace(s: redlight.State) -> u64 { if s.plugins.bluetooth.look.busy() || s.plugins.bluetooth.job.busy() { 50 } else if s.visible && s.page == PAGE { 5000 } else { 0 } }
+
+pub fn work(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc, std.sys.Fs } {
+    if s.plugins.bluetooth.look.take() is .Some(o) { parse(mut s.plugins.bluetooth, o.text); redlight.refresh(mut s) }
+    if s.plugins.bluetooth.job.take() is .Some(o) {
+        s.plugins.bluetooth.busy = ""
+        s.note = if o.ok { "" } else { s.lang.say("Dat lukte niet. Staat het apparaat aan en mag Redlight bij Bluetooth (Privacy en beveiliging)?", "That did not work. Is the device on, and may Redlight use Bluetooth (Privacy & Security)?") }
+        look(mut s)
+        redlight.refresh(mut s)
+        return
+    }
+    if s.visible && s.page == PAGE && !s.plugins.bluetooth.look.busy() && !s.plugins.bluetooth.job.busy() { look(mut s) }
+}
+
+pub fn halt(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc } { s.plugins.bluetooth.look.stop(); s.plugins.bluetooth.job.stop() }

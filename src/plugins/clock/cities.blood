@@ -1,0 +1,22 @@
+/// De steden van de wereldklok: Nederlandse naam, Engelse naam en tijdzone.
+namespace redlight.clock
+
+pub const CITIES: [(str, str, str); 56] = [
+    ("Amsterdam", "Amsterdam", "Europe/Amsterdam"), ("Londen", "London", "Europe/London"), ("New York", "New York", "America/New_York"), ("Los Angeles", "Los Angeles", "America/Los_Angeles")
+    ("Tokio", "Tokyo", "Asia/Tokyo"), ("Sydney", "Sydney", "Australia/Sydney"), ("Dubai", "Dubai", "Asia/Dubai"), ("Singapore", "Singapore", "Asia/Singapore")
+    ("San Francisco", "San Francisco", "America/Los_Angeles"), ("Seattle", "Seattle", "America/Los_Angeles"), ("Denver", "Denver", "America/Denver"), ("Chicago", "Chicago", "America/Chicago")
+    ("Dallas", "Dallas", "America/Chicago"), ("Miami", "Miami", "America/New_York"), ("Boston", "Boston", "America/New_York"), ("Washington", "Washington", "America/New_York")
+    ("Toronto", "Toronto", "America/Toronto"), ("Vancouver", "Vancouver", "America/Vancouver"), ("Mexico-Stad", "Mexico City", "America/Mexico_City"), ("Bogota", "Bogota", "America/Bogota")
+    ("Lima", "Lima", "America/Lima"), ("Santiago", "Santiago", "America/Santiago"), ("Buenos Aires", "Buenos Aires", "America/Argentina/Buenos_Aires"), ("São Paulo", "São Paulo", "America/Sao_Paulo")
+    ("Reykjavik", "Reykjavik", "Atlantic/Reykjavik"), ("Lissabon", "Lisbon", "Europe/Lisbon"), ("Dublin", "Dublin", "Europe/Dublin"), ("Madrid", "Madrid", "Europe/Madrid")
+    ("Parijs", "Paris", "Europe/Paris"), ("Brussel", "Brussels", "Europe/Brussels"), ("Berlijn", "Berlin", "Europe/Berlin"), ("Rome", "Rome", "Europe/Rome")
+    ("Stockholm", "Stockholm", "Europe/Stockholm"), ("Warschau", "Warsaw", "Europe/Warsaw"), ("Athene", "Athens", "Europe/Athens"), ("Kyiv", "Kyiv", "Europe/Kyiv")
+    ("Istanbul", "Istanbul", "Europe/Istanbul"), ("Moskou", "Moscow", "Europe/Moscow"), ("Caïro", "Cairo", "Africa/Cairo"), ("Lagos", "Lagos", "Africa/Lagos")
+    ("Nairobi", "Nairobi", "Africa/Nairobi"), ("Johannesburg", "Johannesburg", "Africa/Johannesburg"), ("Tel Aviv", "Tel Aviv", "Asia/Jerusalem"), ("Riyad", "Riyadh", "Asia/Riyadh")
+    ("Mumbai", "Mumbai", "Asia/Kolkata"), ("Delhi", "Delhi", "Asia/Kolkata"), ("Bangkok", "Bangkok", "Asia/Bangkok"), ("Jakarta", "Jakarta", "Asia/Jakarta")
+    ("Hongkong", "Hong Kong", "Asia/Hong_Kong"), ("Shanghai", "Shanghai", "Asia/Shanghai"), ("Beijing", "Beijing", "Asia/Shanghai"), ("Taipei", "Taipei", "Asia/Taipei")
+    ("Seoul", "Seoul", "Asia/Seoul"), ("Perth", "Perth", "Australia/Perth"), ("Auckland", "Auckland", "Pacific/Auckland"), ("Honolulu", "Honolulu", "Pacific/Honolulu")
+]
+
+/// Zoveel staan er op de pagina zonder dat je iets typt.
+pub const FIRST: u64 = 8
