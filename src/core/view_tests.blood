@@ -263,3 +263,21 @@ test "slepen verplaatst het paneel en onthoudt de plek" {
     arrange(mut again, on)
     assert again.left == s.left && again.ceiling == s.ceiling && again.wide == 860.0 && again.tall == s.tall
 }
+
+test "opdrachten van Redlight staan boven de apps van macOS" {
+    let s = State { visible: true, text: "klok", now: 1000 }
+    let mac = "/System/Applications/Clock.app"
+    let other = "/Applications/Klokhuis.app"
+    s.apps = [spotlight.Hit { path: mac.clone(), name: "Klok" }, spotlight.Hit { path: other.clone(), name: "Klokhuis" }]
+    for _ in 0..9u64 { s.usage.touch(mac, 1000) }
+    for _ in 0..3u64 { s.usage.touch(other, 1000) }
+    refresh(mut s)
+    let titles = [r.title.clone() for r in s.rows]
+    // Een app van een ander die je vaak gebruikt, houdt zijn plek.
+    assert titles[0] == "Klokhuis" && titles[1] == "Klok en timers" && titles[2] == "Klok"
+    // Midden in een woord telt niet: dan blijft de app van macOS vooraan.
+    s.text = "lok"
+    s.apps = [spotlight.Hit { path: mac.clone(), name: "Lokaal" }]
+    refresh(mut s)
+    assert s.rows[0].title == "Lokaal"
+}

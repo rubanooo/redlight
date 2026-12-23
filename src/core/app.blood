@@ -394,6 +394,22 @@ fn promote(s: State, text: str, rows: Vec<Row>) -> Vec<Row> {
     out
 }
 
+/// Of dit een app is die bij macOS hoort.
+fn from_mac(act: Act) -> bool { if act is .Open { path } { opens_app(act) && (path.starts_with("/System/") || path == "/Applications/Safari.app") } else { false } }
+
+/// Zet de opdrachten van Redlight boven de apps van macOS, hoe vaak je die ook gebruikt. De tekst moet wel
+/// het begin van een woord zijn; past geen enkele regel zo, zoals bij een typfout, dan telt elke opdracht.
+fn ours_first(text: str, rows: Vec<Row>) -> Vec<Row> {
+    let fits = [begins(r.title, text) || matches(r.also, text) for r in rows]
+    let any = fits.contains(true)
+    let end: u64 = 0
+    for i in 0..rows.len() { if !(rows[i].act is .Open { .. }) && (fits[i] || !any) { end = i + 1 } }
+    let out: Vec<Row> = [rows[i].clone() for i in 0..end if !from_mac(rows[i].act)]
+    for i in 0..end { if from_mac(rows[i].act) { out.push(rows[i].clone()) } }
+    for i in end..rows.len() { out.push(rows[i].clone()) }
+    out
+}
+
 /// Of een van de andere namen, gescheiden door `|`, een woord heeft dat met `text` begint.
 fn matches(also: str, text: str) -> bool { synonyms.find(std.text.lower(also), text) is .Some(_) }
 
@@ -478,7 +494,7 @@ fn search_rows(s: State) -> Vec<Row> {
     }
     let first = plugins.leads(s, text)
     for row in first { out.push(row.clone()) }
-    for row in promote(s, text, found) { if !lists(first, row.act) { out.push(row.clone()) } }
+    for row in ours_first(text, promote(s, text, found)) { if !lists(first, row.act) { out.push(row.clone()) } }
     // Pas als Spotlight klaar is mag dit bovenaan staan, anders kiest een snelle ↩ het in plaats van een bestand.
     if text.len() >= 2 && (out.len() > 0 || !s.search.active()) { for row in move plugins.offers(s, text) { out.push(move row) } }
     if !s.sees_all && text.len() >= 2 { out.push(file_access_row(s.lang)) }

@@ -29,7 +29,7 @@ Ze staan onder Systeeminstellingen › Privacy en beveiliging:
 
 ## Zoeken
 
-Bij het openen staan de laatste vijf apps, bestanden en opdrachten onder Recent. Tijdens het zoeken komt bovenaan wat je vaak en kort geleden opende, als de naam bij je zoektekst past; alleen een naam die precies klopt gaat daar nog voor. Bij een typfout ("chroem") zoekt Redlight naar apps en opdrachten die erop lijken; bestanden komen uit Spotlight en moeten wel kloppen. De apps van macOS zijn ook te vinden op andere namen, zoals "notities", "taakbeheer" of "keychain"; de lijst staat in `src/core/synonyms.blood`.
+Bij het openen staan de laatste vijf apps, bestanden en opdrachten onder Recent. Tijdens het zoeken komt bovenaan wat je vaak en kort geleden opende, als de naam bij je zoektekst past; alleen een naam die precies klopt gaat daar nog voor. Opdrachten van Redlight staan altijd boven de apps van macOS zelf, dus "klok" geeft eerst de klok van Redlight. Bij een typfout ("chroem") zoekt Redlight naar apps en opdrachten die erop lijken; bestanden komen uit Spotlight en moeten wel kloppen. De apps van macOS zijn ook te vinden op andere namen, zoals "notities", "taakbeheer" of "keychain"; de lijst staat in `src/core/synonyms.blood`.
 
 ## Rekenen
 
