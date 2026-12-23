@@ -37,7 +37,7 @@ test "tijdens het opnemen gaan alle toetsen naar de recorder" {
 }
 
 test "het zoekveld krijgt de focus op elke pagina" {
-    for page in [Page.Search, .Clipboard, .Shots, .Settings, .NameLayout] {
+    for page in [Page.Search, .Settings, .Plugin { id: .Clipboard }, .Plugin { id: .Shots }, .Plugin { id: .Windows }, .Plugin { id: .Claude }] {
         let r = Rig { s: State { page } }
         refresh(mut r.s)
         let sh = ui.Window.headless(.Dark)
@@ -77,10 +77,10 @@ test "de gekozen regel komt weer in beeld" {
     follow(mut s)
     assert s.scroll_to == s.top_of(1)
     // Bij de eerste regel van een groep komt ook het kopje in beeld.
-    s.scroll_to = s.top_of(4)
-    s.selected = 3
+    s.scroll_to = s.top_of(5)
+    s.selected = 4
     follow(mut s)
-    assert s.scroll_to == s.top_of(4) - ROW_HEIGHT - HEAD_HEIGHT
+    assert s.scroll_to == s.top_of(5) - ROW_HEIGHT - HEAD_HEIGHT
 }
 
 test "een klik raakt de regel die na het scrollen onder de muis staat" {
@@ -108,8 +108,8 @@ test "zoeken in de instellingen houdt de kopjes bij hun groep" {
     let s = State { page: .Settings, text: "klembord" }
     refresh(mut s)
     assert s.rows.len() == 5
-    assert s.rows[0].head == "Algemeen" && s.rows[1].head == "Klembord"
-    assert s.rows[2].head == "" && s.rows[4].head == "Sneltoetsen"
+    assert s.rows[0].head == "Algemeen" && s.rows[1].head == "Plugins"
+    assert s.rows[2].head == "Klembord" && s.rows[3].head == "" && s.rows[4].head == "Sneltoetsen"
 }
 
 test "in het Engels blijft er geen Nederlandse opdracht of instelling over" {

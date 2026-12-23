@@ -7,7 +7,7 @@ pub struct Placed { pub app: str, pub title: str, pub x: f64, pub y: f64, pub w:
 @derive(Eq, Show, std.Json)
 pub struct Layout { pub id: str, pub name: str, pub windows: Vec<Placed> }
 
-/// macOS geeft Redlight 32 sneltoetsen; de vaste opdrachten gebruiken er 22.
+/// Zoveel indelingen passen er; meer sneltoetsen meldt `keys.register` niet aan.
 pub const MAX: u64 = 10
 
 /// Voor elk venster in `now` welk bewaard venster erbij hoort: eerst op titel, dan op volgorde.

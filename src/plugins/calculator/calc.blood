@@ -296,14 +296,10 @@ fn scientific(a: Answer) -> str {
     "${render(mantissa, false)}e${std.text.fmt_f64_fixed(exp, 0)}"
 }
 
-/// Een stukje van de som om te tonen; `op` is waar voor een bewerking.
-@derive(Eq, Show)
-pub struct Piece { pub text: str, pub op: bool }
-
 /// De som in nette stukken: `50*12,5` wordt `50`, `×`, `12,5`.
-pub fn pieces(input: str) -> Vec<Piece> {
+pub fn pieces(input: str) -> Vec<redlight.Piece> {
     let src = normalize(input)
-    let out: Vec<Piece> = []
+    let out: Vec<redlight.Piece> = []
     let run: str = ""
     // Een min vooraan of na een bewerking hoort bij het getal.
     let after_value = false
@@ -313,13 +309,13 @@ pub fn pieces(input: str) -> Vec<Piece> {
         let op = if times { "×" } else if b == '/' || b == ':' { "÷" } else if b == '+' && after_value { "+" }
             else if b == '-' && after_value { "−" } else { "" }
         if op.len() > 0 || b == ' ' {
-            if run.len() > 0 { out.push(Piece { text: std.mem.take(mut run), op: false }) }
-            if op.len() > 0 { out.push(Piece { text: op, op: true }); after_value = false }
+            if run.len() > 0 { out.push(redlight.Piece { text: std.mem.take(mut run), op: false }) }
+            if op.len() > 0 { out.push(redlight.Piece { text: op, op: true }); after_value = false }
         } else {
             run.push_byte(b & 127)
             after_value = b != '(' && b != '^'
         }
     }
-    if run.len() > 0 { out.push(Piece { text: move run, op: false }) }
+    if run.len() > 0 { out.push(redlight.Piece { text: move run, op: false }) }
     out
 }

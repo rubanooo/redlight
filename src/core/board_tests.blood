@@ -1,0 +1,7 @@
+namespace redlight.board
+
+test "een voorbeeld is een korte regel" {
+    assert preview("  hallo wereld", 40) == "hallo wereld"
+    assert preview("een\ntwee", 40) == "een…"
+    assert preview("éééé", 2) == "éé…"
+}

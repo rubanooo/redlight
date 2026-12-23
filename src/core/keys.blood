@@ -43,53 +43,27 @@ pub fn held(m: ui.Mods) -> Vec<str> {
     out
 }
 
-@derive(Copy, Eq, Show)
-pub enum Does { Open, Clipboard, Shots, Capture { text: bool }, Window { action: redlight.windows.Action }, Layout { ix: u64 } }
-
 /// Iets waar een sneltoets op kan. Onder `id` staat de keuze van de gebruiker op schijf.
 /// `title` is de Nederlandse naam, `en` de Engelse; een eigen indeling heeft er maar één.
-pub struct Command { pub id: str, pub title: str, pub en: str, pub symbol: str, pub does: Does, code: u32, name: str }
+pub struct Command {
+    pub id: str
+    pub title: str
+    pub en: str
+    pub symbol: str
+    pub act: redlight.Act
+    pub detail: str = ""
+    /// Het kopje bij de instellingen.
+    pub group: redlight.lang.Name = redlight.lang.Name { nl: "Sneltoetsen", en: "Shortcuts" }
+    /// De standaardtoets, of een lege naam als die er niet is.
+    pub code: u32 = 0
+    pub name: str = ""
+}
 
-/// De standaardtoets: ⌃⌥ met één andere toets. Een eigen indeling heeft er geen.
+/// De standaardtoets: ⌃⌥ met één andere toets.
 pub fn Command.preset(c: Command) -> Option<Chord> {
     if c.name.len() == 0 { return .None }
     .Some(Chord { code: c.code, name: c.name.clone(), ctrl: true, opt: true, shift: false, cmd: false })
 }
-
-/// Alle opdrachten: de vaste en daarna de eigen vensterindelingen.
-pub fn all(layouts: Vec<redlight.layouts.Layout>) -> Vec<Command> {
-    let out: Vec<Command> = []
-    for c in COMMANDS { out.push(c.clone()) }
-    for ix in 0..layouts.len() {
-        out.push(Command { id: layouts[ix].id.clone(), title: layouts[ix].name.clone(), en: layouts[ix].name.clone(), symbol: "rectangle.3.group", does: .Layout { ix }, code: 0, name: "" })
-    }
-    out
-}
-
-pub const COMMANDS: [Command; 22] = [
-    Command { id: "open", title: "Redlight openen", en: "Open Redlight", symbol: "magnifyingglass", does: .Open, code: 49, name: "Spatie" }
-    Command { id: "clipboard", title: "Klembordgeschiedenis", en: "Clipboard History", symbol: "doc.on.clipboard", does: .Clipboard, code: 9, name: "V" }
-    Command { id: "shots", title: "Schermafbeeldingen", en: "Screenshots", symbol: "photo.on.rectangle", does: .Shots, code: 1, name: "S" }
-    Command { id: "capture", title: "Schermafbeelding maken", en: "Take Screenshot", symbol: "camera.viewfinder", does: .Capture { text: false }, code: 21, name: "4" }
-    Command { id: "capture-text", title: "Tekst van scherm kopiëren", en: "Copy Text from Screen", symbol: "text.viewfinder", does: .Capture { text: true }, code: 15, name: "R" }
-    Command { id: "left-half", title: "Linkerhelft", en: "Left Half", symbol: "rectangle.lefthalf.filled", does: .Window { action: .LeftHalf }, code: 123, name: "←" }
-    Command { id: "right-half", title: "Rechterhelft", en: "Right Half", symbol: "rectangle.righthalf.filled", does: .Window { action: .RightHalf }, code: 124, name: "→" }
-    Command { id: "top-half", title: "Bovenste helft", en: "Top Half", symbol: "rectangle.tophalf.filled", does: .Window { action: .TopHalf }, code: 126, name: "↑" }
-    Command { id: "bottom-half", title: "Onderste helft", en: "Bottom Half", symbol: "rectangle.bottomhalf.filled", does: .Window { action: .BottomHalf }, code: 125, name: "↓" }
-    Command { id: "maximize", title: "Volledig scherm vullen", en: "Maximize", symbol: "rectangle.fill", does: .Window { action: .Maximize }, code: 36, name: "↩" }
-    Command { id: "center", title: "Venster centreren", en: "Center Window", symbol: "rectangle.center.inset.filled", does: .Window { action: .Center }, code: 8, name: "C" }
-    Command { id: "restore", title: "Vorige plek herstellen", en: "Restore Previous Position", symbol: "arrow.uturn.backward", does: .Window { action: .Restore }, code: 51, name: "⌫" }
-    Command { id: "next-display", title: "Naar volgend scherm", en: "Move to Next Display", symbol: "display.2", does: .Window { action: .NextDisplay }, code: 45, name: "N" }
-    Command { id: "top-left", title: "Linksboven", en: "Top Left", symbol: "rectangle.inset.topleft.filled", does: .Window { action: .TopLeft }, code: 32, name: "U" }
-    Command { id: "top-right", title: "Rechtsboven", en: "Top Right", symbol: "rectangle.inset.topright.filled", does: .Window { action: .TopRight }, code: 34, name: "I" }
-    Command { id: "bottom-left", title: "Linksonder", en: "Bottom Left", symbol: "rectangle.inset.bottomleft.filled", does: .Window { action: .BottomLeft }, code: 38, name: "J" }
-    Command { id: "bottom-right", title: "Rechtsonder", en: "Bottom Right", symbol: "rectangle.inset.bottomright.filled", does: .Window { action: .BottomRight }, code: 40, name: "K" }
-    Command { id: "left-third", title: "Linker derde", en: "Left Third", symbol: "rectangle.leftthird.inset.filled", does: .Window { action: .LeftThird }, code: 2, name: "D" }
-    Command { id: "center-third", title: "Middelste derde", en: "Center Third", symbol: "rectangle.split.3x1", does: .Window { action: .CenterThird }, code: 3, name: "F" }
-    Command { id: "right-third", title: "Rechter derde", en: "Right Third", symbol: "rectangle.rightthird.inset.filled", does: .Window { action: .RightThird }, code: 5, name: "G" }
-    Command { id: "left-two-thirds", title: "Linker twee derde", en: "Left Two Thirds", symbol: "rectangle.leadinghalf.inset.filled", does: .Window { action: .LeftTwoThirds }, code: 14, name: "E" }
-    Command { id: "right-two-thirds", title: "Rechter twee derde", en: "Right Two Thirds", symbol: "rectangle.trailinghalf.inset.filled", does: .Window { action: .RightTwoThirds }, code: 17, name: "T" }
-]
 
 /// Het id waaronder opdracht `ix` bij macOS wordt aangemeld.
 pub fn hotkey(ix: u64) -> u32 { ix.to_u32() + 1 }
@@ -167,7 +141,7 @@ pub fn pressed(key: ui.KeyIn, m: ui.Mods) -> Option<Chord> needs { redlight.mac.
 /// Meldt alle sneltoetsen opnieuw aan, of geen als `on` onwaar is. Geeft terug welke macOS weigerde.
 pub fn register(mut w: ui.Window, binds: Vec<Bind>, list: Vec<Command>, on: bool) -> Vec<str> needs { ui.WindowHost } {
     let refused: Vec<str> = []
-    for ix in 0..32u64 { let _ = w.unregister_hotkey(hotkey(ix)) }
+    for ix in 0..64u64 { let _ = w.unregister_hotkey(hotkey(ix)) }
     if !on { return refused }
     for ix in 0..list.len() {
         if chord(binds, list[ix]) is .Some(c) && !w.register_hotkey(hotkey(ix), c.code, c.mods()) { refused.push(c.shown()) }

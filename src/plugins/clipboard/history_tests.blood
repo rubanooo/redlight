@@ -1,6 +1,6 @@
 namespace redlight.clipboard
 
-fn entry(text: str) -> Entry { Entry { text: text.clone(), app: "Test" } }
+fn entry(text: str) -> redlight.board.Entry { redlight.board.Entry { text: text.clone(), app: "Test" } }
 
 test "nieuwste staat vooraan en dubbele tekst verhuist" {
     let h = History {}
@@ -27,12 +27,6 @@ test "zoekt zonder op hoofdletters te letten" {
     assert h.search("factuur").len() == 1
     assert h.search("factuur")[0] == 1
     assert h.search(" ").len() == 2
-}
-
-test "een voorbeeld is een korte regel" {
-    assert preview("  hallo wereld", 40) == "hallo wereld"
-    assert preview("een\ntwee", 40) == "een…"
-    assert preview("éééé", 2) == "éé…"
 }
 
 test "bewaren en laden geeft dezelfde lijst" {
@@ -65,7 +59,7 @@ test "ruimt afbeeldingen op die nergens meer bij horen" {
         std.sys.Fs.make_dir_all("/data/images")?
         std.sys.Fs.write("/data/images/1.png", [1])?
         std.sys.Fs.write("/data/images/2.png", [2])?
-        sweep(History { items: [Entry { text: "Afbeelding", app: "", image: "1.png" }] }, "/data")
+        sweep(History { items: [redlight.board.Entry { text: "Afbeelding", app: "", image: "1.png" }] }, "/data")
         assert std.sys.Fs.exists("/data/images/1.png")?
         assert !std.sys.Fs.exists("/data/images/2.png")?
     }

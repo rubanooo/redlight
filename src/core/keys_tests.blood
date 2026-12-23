@@ -2,14 +2,16 @@ namespace redlight.keys
 
 fn of(code: u32, name: str) -> Chord { Chord { code, name: name.clone(), ctrl: false, opt: true, shift: true, cmd: false } }
 
-fn text(binds: Vec<Bind>, ix: u64) -> str { if chord(binds, COMMANDS[ix]) is .Some(c) { c.shown() } else { "uit" } }
+fn all() -> Vec<Command> { redlight.shortcuts(redlight.State {}) }
+
+fn text(binds: Vec<Bind>, ix: u64) -> str { if chord(binds, all()[ix]) is .Some(c) { c.shown() } else { "uit" } }
 
 test "kent de standaard en een eigen keuze" {
     let binds: Vec<Bind> = []
     assert text(binds, 0) == "⌃⌥Spatie"
-    assert assign(mut binds, all([]), 0, .Some(of(49, "Spatie"))) is .None
+    assert assign(mut binds, all(), 0, .Some(of(49, "Spatie"))) is .None
     assert text(binds, 0) == "⌥⇧Spatie"
-    assert assign(mut binds, all([]), 0, .None) is .None
+    assert assign(mut binds, all(), 0, .None) is .None
     assert text(binds, 0) == "uit"
     assert binds.len() == 1
 }
@@ -17,17 +19,17 @@ test "kent de standaard en een eigen keuze" {
 test "een sneltoets hoort bij één opdracht" {
     let binds: Vec<Bind> = []
     // ⌃⌥V is standaard van de klembordgeschiedenis.
-    assert assign(mut binds, all([]), 2, COMMANDS[1].preset()) == .Some(1)
+    assert assign(mut binds, all(), 2, all()[1].preset()) == .Some(1)
     assert text(binds, 1) == "uit"
     assert text(binds, 2) == "⌃⌥V"
 }
 
 test "de standaardtoetsen en id's zijn uniek" {
-    for a in 0..COMMANDS.len {
-        for b in a + 1..COMMANDS.len {
-            let (.Some(x), .Some(y)) = (COMMANDS[a].preset(), COMMANDS[b].preset()) else { assert false; return }
-            assert !x.same(y)
-            assert COMMANDS[a].id != COMMANDS[b].id
+    let list = all()
+    for a in 0..list.len() {
+        for b in a + 1..list.len() {
+            let same = if list[a].preset() is .Some(x) && list[b].preset() is .Some(y) { x.same(y) } else { false }
+            assert !same && list[a].id != list[b].id
         }
     }
 }
@@ -39,8 +41,10 @@ test "losse letters mogen niet, functietoetsen wel" {
 }
 
 test "een eigen indeling krijgt pas een sneltoets als je die kiest" {
-    let list = all([redlight.layouts.Layout { id: "layout-1", name: "Werk", windows: [] }])
-    let ix = COMMANDS.len
+    let s = redlight.State {}
+    s.prefs.layouts.push(redlight.layouts.Layout { id: "layout-1", name: "Werk", windows: [] })
+    let list = redlight.shortcuts(s)
+    let ix = all().len()
     let binds: Vec<Bind> = []
     assert chord(binds, list[ix]) is .None
     assert assign(mut binds, list, ix, .Some(of(1, "S"))) is .None

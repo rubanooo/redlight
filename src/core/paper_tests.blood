@@ -1,0 +1,15 @@
+namespace redlight.paper
+
+test "tekst breekt op woorden af en verliest niets" {
+    assert wrap("", 100.0) == [""] && wrap("abc\n\nd", 100.0) == ["abc", "", "d"]
+    assert wrap("  - punt", 100.0) == ["  - punt"]
+    let text = "een twee drie vier vijf zes zeven"
+    let lines = wrap(text, 80.0)
+    assert lines.len() > 2
+    let back: str = ""
+    for l in lines { if back.len() > 0 { back.push(" ") }; back.push(l) }
+    assert back == text
+    let joined: str = ""
+    for l in wrap("https://voorbeeld.nl/een/heel/lang/adres", 80.0) { joined.push(l) }
+    assert joined == "https://voorbeeld.nl/een/heel/lang/adres"
+}

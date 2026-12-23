@@ -17,6 +17,10 @@ pub struct Settings {
     /// Punten tussen vensters onderling en tot de rand van het scherm. Altijd even, zie `windows.target`.
     pub gap: u64 = 0
     pub layouts: Vec<redlight.layouts.Layout> = []
+    /// Welk model van Claude antwoordt, zie `claude.MODELS`.
+    pub model: str = "sonnet"
+    /// De plugins die uit staan, zie `plugins.Info`.
+    pub off: Vec<str> = []
 }
 
 const LIMITS: [u64; 4] = [50, 200, 500, 1000]

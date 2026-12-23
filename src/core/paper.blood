@@ -1,0 +1,52 @@
+/// Een pagina met doorlopende tekst in plaats van een lijst. Een plugin vult hem, de kern tekent hem.
+namespace redlight.paper
+
+pub const LINE: f32 = 20.0
+/// De ruimte voor de titel boven de tekst.
+pub const HEAD: f32 = 34.0
+
+pub struct Paper {
+    /// Wisselt als er een nieuw stuk tekst begint, zodat dat opnieuw in beeld komt.
+    pub key: str = ""
+    pub title: str = ""
+    pub lines: Vec<str> = []
+    /// Waar we op wachten zolang er nog geen tekst is, of leeg.
+    pub waiting: str = ""
+    /// Uitleg als er nog niets te lezen is.
+    pub hint: str = ""
+}
+
+pub fn Paper.content(p: Paper) -> f32 { p.lines.len().to_f32() * LINE }
+
+/// Hoe breed een teken op 15 punten hooguit is; ruim genomen, zodat een regel altijd past.
+fn breadth(c: std.text.Char) -> f32 {
+    let one: str = ""
+    let _ = one.push_scalar(c)
+    if one.len() > 2 { return 17.0 }
+    if one.len() == 2 { return 10.0 }
+    if " ijl|.,:;'!ftrI()[]{}/-".contains(one) { 5.4 } else if "mwMW@%".contains(one) { 14.0 } else if std.text.lower(one) != one || "0123456789".contains(one) { 10.4 } else { 8.6 }
+}
+
+/// Verdeelt `text` in regels van hooguit `width` punten. Zo weet het paneel precies hoe hoog alles is.
+pub fn wrap(text: str, width: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in std.text.split(text, "\n") {
+        let line: str = ""
+        let x: f32 = 0.0
+        for word in std.text.split(part, " ") {
+            let w: f32 = 0.0
+            for c in std.text.chars(word) { w += breadth(c) }
+            if line.len() > 0 && x + 5.4 + w > width { out.push(line.clone()); line = ""; x = 0.0 }
+            if line.len() > 0 || x > 0.0 { line.push(" "); x += 5.4 }
+            if w <= width { line.push(word); x += w; if line.len() == 0 { x += 0.1 }; continue }
+            // Een woord dat nergens past, zoals een lang webadres, breekt af waar de regel vol is.
+            for c in std.text.chars(word) {
+                if x + breadth(c) > width { out.push(line.clone()); line = ""; x = 0.0 }
+                let _ = line.push_scalar(c)
+                x += breadth(c)
+            }
+        }
+        out.push(move line)
+    }
+    out
+}

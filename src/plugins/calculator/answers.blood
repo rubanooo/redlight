@@ -1,30 +1,16 @@
 /// Alles wat de zoekbalk zelf kan beantwoorden: sommen, omrekeningen en datums.
 namespace redlight.answers
 
-/// Links de vraag, rechts het antwoord, elk met een label eronder.
-@derive(Eq)
-pub struct Card {
-    pub heading: str
-    pub left: Vec<redlight.calc.Piece>
-    pub kind: str
-    pub right: str
-    pub note: str
-    /// Leeg als er nog niets te kopiëren is.
-    pub copy: str
-    /// Hiervoor zijn wisselkoersen nodig.
-    pub money: bool = false
-}
-
-fn words(text: str) -> Vec<redlight.calc.Piece> { [redlight.calc.Piece { text: text.clone(), op: false }] }
+fn words(text: str) -> Vec<redlight.Piece> { [redlight.Piece { text: text.clone(), op: false }] }
 
 /// Het antwoord op `text`; `today` telt dagen sinds 1970.
-pub fn find(text: str, today: i64, rates: redlight.units.Rates, l: redlight.lang.Lang) -> Option<Card> {
+pub fn find(text: str, today: i64, rates: redlight.units.Rates, l: redlight.lang.Lang) -> Option<redlight.Card> {
     match redlight.dates.find(text, today) {
-        .Some(.Day { day }) => return .Some(Card {
+        .Some(.Day { day }) => return .Some(redlight.Card {
             heading: l.say("Datum", "Date"), left: words(text), kind: l.say("Datum", "Date"), right: redlight.dates.shown(day, l)
             note: redlight.dates.distance(day, today, l), copy: redlight.dates.plain(day)
         })
-        .Some(.Span { days }) => return .Some(Card {
+        .Some(.Span { days }) => return .Some(redlight.Card {
             heading: l.say("Datum", "Date"), left: words(text), kind: l.say("Verschil", "Difference"), right: redlight.dates.count(days, l)
             note: redlight.dates.in_weeks(days, l), copy: "$days"
         })
@@ -32,14 +18,13 @@ pub fn find(text: str, today: i64, rates: redlight.units.Rates, l: redlight.lang
     }
     if redlight.units.convert(text, rates, l) is .Some(c) {
         let (right, copy) = if c.to is .Some(a) { ("${a.shown()} ${c.label}", a.plain()) } else { ("…", "") }
-        return .Some(Card {
+        return .Some(redlight.Card {
             heading: if c.money { l.say("Valuta", "Currency") } else { l.say("Eenheden", "Units") }, left: words(c.from), kind: l.say("Omrekenen", "Conversion"), right, copy
             note: if !c.money { l.say("Uitkomst", "Result") } else if rates.day.len() == 0 { l.say("Koersen ophalen", "Fetching rates") } else { "${l.say("ECB-koers van", "ECB rate of")} ${redlight.dates.turned(rates.day)}" }
-            money: c.money
         })
     }
     let .Some(a) = redlight.calc.answer(text) else { return .None }
-    .Some(Card {
+    .Some(redlight.Card {
         heading: l.say("Rekenmachine", "Calculator"), left: redlight.calc.pieces(text), kind: a.kind.name(l), right: a.shown()
         note: redlight.words.spoken(a.plain(), l) ?? l.say("Uitkomst", "Result"), copy: a.plain()
     })

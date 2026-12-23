@@ -1,0 +1,255 @@
+/// Alle plugins van Redlight. Dit is de enige plek waar de kern ze bij naam kent.
+///
+/// Een nieuwe plugin: geef hem een map in `src/plugins`, een naam in `Id` en `ALL`, en een regel in
+/// elke functie hieronder waar hij iets te doen heeft. De rest valt vanzelf op zijn plek: opdrachten,
+/// sneltoetsen, instellingen, knoppen onderin en de schakelaar om hem uit te zetten.
+namespace redlight.plugins
+
+@derive(Copy, Eq, Show)
+pub enum Id { Clipboard, Calculator, Shots, Claude, Windows }
+
+pub const ALL: [Id; 5] = [.Clipboard, .Calculator, .Shots, .Claude, .Windows]
+
+/// `key` staat op schijf als de plugin uit staat en mag dus nooit veranderen.
+pub struct Info { pub key: str, pub symbol: str, pub name: redlight.lang.Name, pub about: redlight.lang.Name }
+
+pub fn info(id: Id) -> Info {
+    match id {
+        .Clipboard => redlight.clipboard.info()
+        .Calculator => redlight.calculator.info()
+        .Shots => redlight.shots.info()
+        .Claude => redlight.claude.info()
+        .Windows => redlight.windows.info()
+    }
+}
+
+/// Wat een plugin zelf onthoudt zolang Redlight loopt.
+pub struct Data {
+    pub clipboard: redlight.clipboard.Data = redlight.clipboard.Data {}
+    pub calculator: redlight.rates.Fetch = redlight.rates.Fetch {}
+    pub shots: redlight.shots.Data = redlight.shots.Data {}
+    pub claude: redlight.claude.Talk = redlight.claude.Talk {}
+    pub windows: redlight.windows.Data = redlight.windows.Data {}
+}
+
+/// De eigen handelingen van elke plugin.
+@derive(Eq)
+pub enum Act {
+    Clipboard { act: redlight.clipboard.Act }
+    Shots { act: redlight.shots.Act }
+    Claude { act: redlight.claude.Act }
+    Windows { act: redlight.windows.Act }
+}
+
+pub fn on(s: redlight.settings.Settings, id: Id) -> bool {
+    let key = info(id).key
+    for off in s.off { if off == key { return false } }
+    true
+}
+
+fn active(s: redlight.State) -> Vec<Id> { [id for id in ALL if on(s.prefs, id)] }
+
+/// Opdrachten waar een sneltoets op kan.
+pub fn commands(s: redlight.State) -> Vec<redlight.keys.Command> {
+    let out: Vec<redlight.keys.Command> = []
+    for id in active(s) {
+        let some: Vec<redlight.keys.Command> = match id {
+            .Clipboard => redlight.clipboard.commands()
+            .Calculator => []
+            .Shots => redlight.shots.commands()
+            .Claude => redlight.claude.commands(s.lang)
+            .Windows => redlight.windows.commands(s)
+        }
+        for c in move some { out.push(move c) }
+    }
+    out
+}
+
+/// Opdrachten zonder sneltoets.
+pub fn extras(s: redlight.State) -> Vec<redlight.Row> {
+    let out: Vec<redlight.Row> = []
+    for id in active(s) {
+        match id {
+            .Clipboard => out.push(redlight.clipboard.clear_row(s.lang))
+            .Windows => out.push(redlight.windows.save_row(s.lang))
+            .Calculator | .Shots | .Claude => {}
+        }
+    }
+    out
+}
+
+/// Het antwoord boven de zoekresultaten, van de eerste plugin die er een heeft.
+pub fn card(s: redlight.State, text: str) -> Option<redlight.Card> {
+    if on(s.prefs, .Calculator) { redlight.calculator.card(s, text) } else { .None }
+}
+
+/// Regels onder de zoekresultaten voor `text`.
+pub fn offers(s: redlight.State, text: str) -> Vec<redlight.Row> {
+    if on(s.prefs, .Claude) { [redlight.claude.offer(s.lang, text)] } else { [] }
+}
+
+/// De instellingen van elke plugin.
+pub fn settings(s: redlight.State) -> Vec<redlight.Row> {
+    let out: Vec<redlight.Row> = []
+    for id in active(s) {
+        let some: Vec<redlight.Row> = match id {
+            .Clipboard => redlight.clipboard.settings(s)
+            .Claude => redlight.claude.settings(s)
+            .Windows => redlight.windows.settings(s)
+            .Calculator | .Shots => []
+        }
+        for r in move some { out.push(move r) }
+    }
+    out
+}
+
+/// De regels op de pagina van een plugin.
+pub fn rows(id: Id, s: redlight.State) -> Vec<redlight.Row> {
+    match id {
+        .Clipboard => redlight.clipboard.rows(s)
+        .Shots => redlight.shots.rows(s)
+        .Windows => redlight.windows.rows(s)
+        .Calculator | .Claude => []
+    }
+}
+
+pub fn face(id: Id, s: redlight.State) -> redlight.Face {
+    match id {
+        .Clipboard => redlight.clipboard.face(s)
+        .Shots => redlight.shots.face(s)
+        .Claude => redlight.claude.face(s)
+        .Windows => redlight.windows.face(s)
+        .Calculator => redlight.Face { symbol: "equal", hint: "" }
+    }
+}
+
+/// De doorlopende tekst op de pagina van een plugin, of `.None` als er een lijst staat.
+pub fn paper(id: Id, s: redlight.State, width: f32) -> Option<redlight.paper.Paper> {
+    if id is .Claude { .Some(redlight.claude.paper(s, width)) } else { .None }
+}
+
+/// Het voorbeeld bij een regel van een plugin.
+pub fn peek(s: redlight.State, act: Act) -> Option<redlight.Peek> {
+    match act {
+        .Clipboard { act: a } => redlight.clipboard.peek(s, a)
+        .Shots { act: a } => redlight.shots.peek(a)
+        .Claude { .. } | .Windows { .. } => .None
+    }
+}
+
+/// De knoppen bij de gekozen regel of pagina, de hoofdactie als laatste.
+pub fn actions(s: redlight.State, act: Option<redlight.Act>) -> Vec<redlight.Action> {
+    let out: Vec<redlight.Action> = []
+    for id in active(s) {
+        let some: Vec<redlight.Action> = match id {
+            .Clipboard => redlight.clipboard.actions(s, act)
+            .Shots => redlight.shots.actions(s, act)
+            .Claude => redlight.claude.actions(s, act)
+            .Windows => redlight.windows.actions(s, act)
+            .Calculator => []
+        }
+        for a in move some { out.push(move a) }
+    }
+    out
+}
+
+/// Redlight start zichzelf soms als los hulpje van een plugin. Waar als dat zo was en het werk klaar is.
+pub fn aside(args: [str]) -> bool needs { redlight.mac.Cf, redlight.mac.Cg, redlight.mac.Objc, std.sys.Fs } {
+    // Zo leest Redlight tekst uit een afbeelding, zie `shots.read_text`.
+    for i in 0..args.len() {
+        if args[i] == "--lees" && i + 2 < args.len() { redlight.shots.recognize(args[i + 1], args[i + 2]); return true }
+    }
+    false
+}
+
+/// Leest wat er bewaard is, bij het starten van Redlight. Ook voor plugins die uit staan.
+pub fn load(mut s: redlight.State) needs { std.sys.Fs } {
+    let dir = redlight.data_dir(s.home)
+    s.plugins.clipboard.history = redlight.clipboard.load(dir)
+    s.plugins.calculator.rates = redlight.rates.load(dir)
+    redlight.claude.sweep(dir)
+}
+
+/// Een plugin gaat weer aan.
+pub fn start(id: Id, mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc } {
+    // Wat er gekopieerd is terwijl hij uit stond, hoort niet in de geschiedenis.
+    if id is .Clipboard { s.plugins.clipboard.seen = redlight.board.change_count() }
+}
+
+/// Breekt af waar een plugin mee bezig is, omdat hij uit gaat of Redlight stopt.
+pub fn stop(id: Id, mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc, std.sys.Fs } {
+    match id {
+        .Shots => redlight.shots.stop(mut s)
+        .Claude => s.plugins.claude.stop(redlight.data_dir(s.home))
+        .Clipboard | .Calculator | .Windows => {}
+    }
+}
+
+/// De pagina van een plugin komt in beeld.
+pub fn opened(id: Id, mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Md } {
+    if id is .Shots { s.search = redlight.shots.start() }
+}
+
+/// Spotlight is klaar met wat een plugin bij `opened` vroeg.
+pub fn found(id: Id, mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc, std.sys.Clock } {
+    if id is .Shots { s.plugins.shots.list = redlight.shots.collect(s.search) }
+}
+
+/// Voert een handeling uit.
+pub fn run(mut s: redlight.State, act: Act, mut cmds: ui.Cmds<redlight.Msg>) needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc, redlight.mac.Ax, redlight.mac.Libc, std.sys.Fs, std.sys.Clock } {
+    match act {
+        .Clipboard { act: a } => redlight.clipboard.run(mut s, a, mut cmds)
+        .Shots { act: a } => redlight.shots.run(mut s, a, mut cmds)
+        .Claude { act: a } => redlight.claude.run(mut s, a, mut cmds)
+        .Windows { act: a } => redlight.windows.run(mut s, a, mut cmds)
+    }
+}
+
+/// ↩ op de pagina van een plugin. Onwaar als de gekozen regel gewoon mag lopen.
+pub fn enter(id: Id, mut s: redlight.State, mut cmds: ui.Cmds<redlight.Msg>) -> bool needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc, redlight.mac.Ax, redlight.mac.Libc, std.sys.Fs, std.sys.Clock } {
+    if !(id is .Claude) { return false }
+    redlight.claude.enter(mut s, mut cmds)
+    true
+}
+
+/// Esc op de pagina van een plugin. Onwaar als de kern het mag afhandelen.
+pub fn escape(id: Id, mut s: redlight.State) -> bool needs { redlight.mac.Cf, redlight.mac.Objc, std.sys.Fs } {
+    if id is .Claude { redlight.claude.escape(mut s) } else { false }
+}
+
+/// Om de hoeveel milliseconden een plugin een beurt wil; 0 als hij nergens mee bezig is.
+pub fn pace(id: Id, s: redlight.State) -> u64 {
+    match id {
+        .Windows => if s.plugins.windows.slide is .Some(_) { 8 } else { 0 }
+        .Shots => if s.plugins.shots.job is .Some(_) { 50 } else { 0 }
+        .Claude => if s.plugins.claude.busy() { 50 } else { 0 }
+        .Calculator => if s.plugins.calculator.task is .Some(_) { 50 } else { 0 }
+        .Clipboard => 0
+    }
+}
+
+/// De beurt van een plugin, zie `pace`.
+pub fn beat(id: Id, mut s: redlight.State, mut cmds: ui.Cmds<redlight.Msg>) needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc, redlight.mac.Ax, redlight.mac.Libc, std.sys.Fs, std.sys.Clock } {
+    match id {
+        .Windows => redlight.windows.step(mut s.plugins.windows.slide, mut s.plugins.windows.saved)
+        .Shots => redlight.shots.work(mut s, mut cmds)
+        .Claude => redlight.claude.work(mut s)
+        .Calculator => redlight.calculator.work(mut s)
+        .Clipboard => {}
+    }
+}
+
+/// Na elke gebeurtenis, als alles bijgewerkt is.
+pub fn settle(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc } {
+    if on(s.prefs, .Calculator) { redlight.calculator.settle(mut s) }
+}
+
+/// Een paar keer per seconde, ook als het paneel dicht is. Waar als het paneel opnieuw getekend moet worden.
+pub fn watch(mut s: redlight.State) -> bool needs { redlight.mac.Cf, redlight.mac.Objc, redlight.mac.Libc, std.sys.Fs } {
+    on(s.prefs, .Clipboard) && redlight.clipboard.watch(mut s)
+}
+
+/// Redlight zette zelf iets op het klembord; met `keep` mag het in de geschiedenis.
+pub fn copied(mut s: redlight.State, move entry: redlight.board.Entry, keep: bool) -> bool needs { redlight.mac.Cf, redlight.mac.Objc, std.sys.Fs } {
+    redlight.clipboard.copied(mut s, move entry, keep && on(s.prefs, .Clipboard))
+}

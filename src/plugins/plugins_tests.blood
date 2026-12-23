@@ -1,0 +1,60 @@
+namespace redlight.plugins
+
+fn without(id: Id) -> redlight.State {
+    let s = redlight.State { visible: true, sees_all: true }
+    s.prefs.off.push(info(id).key.clone())
+    s
+}
+
+fn titles(s: redlight.State) -> Vec<str> { [r.title.clone() for r in s.rows] }
+
+fn has(list: Vec<str>, x: str) -> bool { for y in list { if y == x { return true } }; false }
+
+test "elke plugin heeft een eigen sleutel" {
+    for a in 0..ALL.len { for b in a + 1..ALL.len { assert info(ALL[a]).key != info(ALL[b]).key } }
+}
+
+test "van een plugin die uit staat blijft alleen de schakelaar over" {
+    let all = redlight.State { visible: true }
+    redlight.refresh(mut all)
+    for id in [Id.Clipboard, .Shots, .Claude, .Windows] {
+        let s = without(id)
+        redlight.refresh(mut s)
+        assert s.rows.len() < all.rows.len() && s.commands.len() < all.commands.len()
+        for r in s.rows { if r.act is .Toggle { page } { assert page != (.Plugin { id }) } }
+        s.page = .Settings
+        redlight.refresh(mut s)
+        assert has(titles(s), info(id).name.nl)
+        for r in s.rows { if r.act is .Change { pref: .Plugin { id: at } } && r.side is .Switch { on } { assert on == (at != id) } }
+    }
+}
+
+test "zonder rekenmachine geen uitkomst, zonder Claude geen aanbod" {
+    let s = redlight.State { visible: true, text: "12 * 4" }
+    redlight.refresh(mut s)
+    assert s.card is .Some(_) && has(titles(s), "Vraag Claude")
+    s.prefs.off = [info(.Calculator).key, info(.Claude).key]
+    redlight.refresh(mut s)
+    assert s.card is .None && !has(titles(s), "Vraag Claude")
+}
+
+test "de knoppen van een klemborditem staan in een vaste volgorde" {
+    let s = redlight.State { visible: true, page: .Plugin { id: .Clipboard } }
+    s.plugins.clipboard.history.items = [redlight.board.Entry { text: "hallo", app: "Test" }]
+    redlight.refresh(mut s)
+    let shown = [a.title.clone() for a in redlight.actions(s)]
+    assert shown == ["Vastzetten", "Verwijderen", "Plakken"]
+    // Een afbeelding krijgt er een knop van een andere plugin bij; de hoofdactie blijft achteraan.
+    s.home = "/thuis"
+    s.plugins.clipboard.history.items[0].image = "1.png"
+    redlight.refresh(mut s)
+    let more = [a.title.clone() for a in redlight.actions(s)]
+    assert more == ["Vastzetten", "Verwijderen", "Tekst kopiëren", "Plakken"]
+}
+
+test "een regel zonder eigen knoppen krijgt een gewone hoofdactie" {
+    let s = redlight.State { visible: true, text: "klembordgeschiedenis wissen" }
+    redlight.refresh(mut s)
+    let all = redlight.actions(s)
+    assert all[all.len() - 1].title == "Uitvoeren" && all[all.len() - 1].strong
+}

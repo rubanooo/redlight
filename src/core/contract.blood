@@ -1,0 +1,134 @@
+/// Waarmee een plugin iets in het paneel zet. De kern tekent en bedient dit alles; een plugin
+/// beschrijft alleen wat er moet staan. Welke plugins er zijn, staat in `plugins/plugins.blood`.
+namespace redlight
+
+/// Een pagina van het paneel. Elke plugin kan er één hebben.
+@derive(Copy, Eq, Show)
+pub enum Page { Search, Settings, Plugin { id: plugins.Id } }
+
+/// Een instelling van de kern die je met ↩ omzet.
+@derive(Copy, Eq, Show)
+pub enum Pref { Login, Animate, Preview, Paste, Plugin { id: plugins.Id } }
+
+/// Wat er gebeurt als je een regel kiest of een sneltoets indrukt.
+@derive(Eq)
+pub enum Act {
+    Copy { text: str }
+    Open { path: str }
+    Link { url: str }
+    /// Opent een pagina, of sluit het paneel als die er al staat.
+    Toggle { page: Page }
+    Change { pref: Pref }
+    /// Neemt een nieuwe sneltoets op voor opdracht `ix`.
+    Record { ix: u64 }
+    ResetKeys
+    Quit
+    Plugin { act: plugins.Act }
+}
+
+@derive(Eq)
+pub enum Icon {
+    /// Het eigen pictogram van een app of bestand.
+    File { path: str }
+    Symbol { name: str }
+}
+
+/// Wat er rechts op een regel staat.
+@derive(Eq)
+pub enum Side { Text, Switch { on: bool }, Caps { caps: Vec<str> }, Recording }
+
+/// Een regel in de lijst.
+@derive(Eq)
+pub struct Row {
+    pub icon: Icon
+    pub title: str
+    pub detail: str
+    pub kind: str
+    pub act: Act
+    pub side: Side = .Text
+    /// Het kopje boven deze regel, of leeg.
+    pub head: str = ""
+    /// Andere woorden waarop deze regel te vinden is, zoals de naam in de andere taal.
+    pub also: str = ""
+    /// Een vaste naam voor een opdracht, los van de taal.
+    pub id: str = ""
+    /// Waaraan de lijst deze regel herkent als hij verschuift; leeg is de titel.
+    pub key: str = ""
+}
+
+/// Een stukje van de linkerkant van een kaart; `op` is waar voor een bewerking.
+@derive(Eq, Show)
+pub struct Piece { pub text: str, pub op: bool }
+
+/// Een antwoord boven de zoekresultaten: links de vraag, rechts het antwoord, elk met een label eronder.
+@derive(Eq)
+pub struct Card {
+    pub heading: str
+    pub left: Vec<Piece>
+    pub kind: str
+    pub right: str
+    pub note: str
+    /// Leeg als er nog niets te kopiëren is.
+    pub copy: str
+}
+
+/// Wat het voorbeeld naast de lijst toont.
+@derive(Eq)
+pub struct Peek {
+    /// Een bestand: het plaatje of pictogram ervan.
+    pub path: str = ""
+    /// Tekst in plaats van een plaatje.
+    pub text: str = ""
+    /// Eigen feiten; zonder komen de naam, soort en datum van het bestand eronder.
+    pub facts: Vec<(str, str)> = []
+    /// Onwaar als het voorbeeld hiervoor niet uit zichzelf verschijnt.
+    pub opens: bool = true
+}
+
+/// Iets extra's dat met de gekozen regel of op deze pagina kan: een knop onderin met zijn toets.
+pub struct Action {
+    pub title: str
+    pub caps: Vec<str>
+    pub key: ui.KeyIn
+    pub mods: ui.Mods = ui.Mods {}
+    pub msg: Msg
+    /// De hoofdactie: uiterst rechts en lichter.
+    pub strong: bool = false
+    /// Onwaar als alleen de toets werkt, zonder knop.
+    pub shown: bool = true
+}
+
+/// Hoe de pagina van een plugin eruitziet.
+pub struct Face {
+    pub symbol: str
+    pub hint: str
+    /// Wat er staat als de lijst leeg is.
+    pub empty: str = ""
+    /// Of esc teruggaat naar het zoeken; anders sluit het paneel.
+    pub back: bool = true
+}
+
+/// Een regel voor een opdracht van Redlight.
+pub fn command(l: lang.Lang, symbol: str, name: lang.Name, detail: str, act: Act) -> Row {
+    Row {
+        icon: .Symbol { name: symbol.clone() }, title: l.say(name.nl, name.en), detail: detail.clone(), kind: l.say("Opdracht", "Command")
+        act: act.clone(), also: if name.nl == name.en { "" } else { l.say(name.en, name.nl) }, id: name.nl.clone()
+    }
+}
+
+/// Een regel bij de instellingen, onder het kopje `group`.
+pub fn setting(l: lang.Lang, group: str, symbol: str, name: lang.Name, detail: str, kind: str, act: Act, side: Side) -> Row {
+    Row {
+        icon: .Symbol { name: symbol.clone() }, title: l.say(name.nl, name.en), also: l.say(name.en, name.nl), detail: detail.clone()
+        kind: kind.clone(), act: act.clone(), side: side.clone(), head: group.clone()
+    }
+}
+
+/// De hoofdactie van de gekozen regel.
+pub fn enter_action(title: str) -> Action {
+    Action { title: title.clone(), caps: ["↩"], key: .Enter, msg: .Activate, strong: true }
+}
+
+pub fn reveal_action(l: lang.Lang, path: str) -> Action {
+    Action { title: l.say("Toon in Finder", "Show in Finder"), caps: ["⌘", "↩"], key: .Enter, mods: ui.Mods { cmd: true }, msg: .Reveal { path: path.clone() } }
+}

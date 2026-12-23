@@ -1,0 +1,70 @@
+/// Klembordgeschiedenis: onthoudt gekopieerde tekst en afbeeldingen en plakt die terug.
+///
+/// De geschiedenis staat leesbaar op schijf, alleen toegankelijk voor de gebruiker zelf. Wat een
+/// wachtwoordmanager als geheim of tijdelijk markeert, wordt nooit bewaard.
+namespace redlight.clipboard
+
+@derive(std.Json, Eq)
+pub struct History { pub items: Vec<redlight.board.Entry> = [] }
+
+/// Grotere teksten blijven gewoon op het klembord, maar komen niet in de geschiedenis.
+const MAX_BYTES: u64 = 200_000
+
+
+/// Zet `entry` vooraan en bewaart er hoogstens `max`, vastgezette items niet meegeteld. Stond hij
+/// er al, dan verhuist hij. Onwaar als er niets veranderde.
+pub fn History.add(mut h: History, move entry: redlight.board.Entry, max: u64) -> bool {
+    if entry.text.len() > MAX_BYTES || std.text.trim(entry.text).len() == 0 { return false }
+    if h.items.len() > 0 && h.items[0].same(entry) { return false }
+    let kept: Vec<redlight.board.Entry> = [move entry]
+    let loose: u64 = 1
+    for old in h.items {
+        if old.same(kept[0]) { if old.pinned { kept[0].pinned = true }; continue }
+        if !old.pinned { if loose >= max { continue }; loose += 1 }
+        kept.push(old.clone())
+    }
+    h.items = move kept
+    true
+}
+
+/// Gooit alles weg wat niet is vastgezet.
+pub fn History.clear(mut h: History) {
+    let kept: Vec<redlight.board.Entry> = []
+    for e in h.items { if e.pinned { kept.push(e.clone()) } }
+    h.items = move kept
+}
+
+/// De plekken van de regels waar `text` in voorkomt: eerst wat vastgezet is, dan nieuwste eerst.
+pub fn History.search(h: History, text: str) -> Vec<u64> {
+    let needle = std.text.trim(text)
+    let out: Vec<u64> = []
+    let rest: Vec<u64> = []
+    for i in 0..h.items.len() {
+        let found = needle.len() == 0
+            || (try { let _ = std.text.find_fold_from(h.items[i].text, needle, 0)?; true } catch { std.NotFound {} => false })
+        if found { if h.items[i].pinned { out.push(i) } else { rest.push(i) } }
+    }
+    for i in rest { out.push(i) }
+    out
+}
+
+/// Verwijdert afbeeldingen die niet meer in de geschiedenis staan.
+pub fn sweep(h: History, dir: str) needs { std.sys.Fs } {
+    let files = try { std.sys.Fs.list("$dir/images")? } catch { std.sys.IoError { .. } => return }
+    for f in files {
+        let wanted = false
+        for e in h.items { if e.image == f.name { wanted = true } }
+        if !wanted && f.name.ends_with(".png") { let _ = redlight.disk.remove("$dir/images/${f.name}") }
+    }
+}
+
+/// Leest de geschiedenis uit `dir`; een ontbrekend of kapot bestand geeft een lege.
+pub fn load(dir: str) -> History needs { std.sys.Fs } {
+    let .Some(text) = redlight.disk.read(dir, "clipboard.json") else { return History {} }
+    try { std.json.decode<History>(text)? } catch { std.json.Bad { .. } => History {} }
+}
+
+/// Bewaart de geschiedenis in `dir`. Onwaar als dat mislukt.
+pub fn save(h: History, dir: str) -> bool needs { std.sys.Fs } {
+    redlight.disk.write(dir, "clipboard.json", std.json.encode(h))
+}

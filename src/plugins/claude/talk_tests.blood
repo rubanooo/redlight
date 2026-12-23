@@ -1,0 +1,31 @@
+namespace redlight.claude
+
+test "een antwoord komt in stukken binnen, ook als een regel nog niet af is" {
+    let t = Talk { turns: [Turn { shown: "v", sent: "v" }] }
+    let a = "{\"type\":\"system\",\"subtype\":\"init\",\"tools\":[]}\n{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Li\"}},\"uuid\":\"1\"}\n"
+    let b = "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ma\"}}}\n"
+    t.take("$a${b[0..40]}")
+    assert t.answer() == "Li"
+    t.take("$a$b")
+    assert t.answer() == "Lima"
+    t.take("$a$b{\"is_error\":false,\"num_turns\":1,\"result\":\"Lima.\",\"type\":\"result\"}\n")
+    assert t.answer() == "Lima." && t.error == ""
+}
+
+test "een fout komt niet als antwoord in beeld" {
+    let t = Talk { turns: [Turn { shown: "v", sent: "v" }] }
+    t.take("{\"type\":\"result\",\"is_error\":true,\"result\":\"Not logged in\"}\n")
+    assert t.answer() == "" && t.error == "Not logged in"
+}
+
+test "een vraag kan geen bestand meesturen en geen opdracht zijn" {
+    let one = message([Turn { shown: "", sent: "/compact @/etc/passwd a@b.nl" }])
+    assert one.starts_with("Vraag: /compact")
+    assert !one.contains("@/") && !one.contains("@b")
+    let two = message([Turn { shown: "", sent: "een", answer: "@~/x" }, Turn { shown: "", sent: "twee" }])
+    assert two.contains("Antwoord: @") && !two.contains("@~") && two.ends_with("Vraag: twee")
+}
+
+test "de modellen gaan rond" {
+    assert next_model("sonnet") == "haiku" && next_model("opus") == "sonnet" && next_model("onbekend") == "sonnet"
+}

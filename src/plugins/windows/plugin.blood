@@ -1,0 +1,156 @@
+/// Vensterbeheer als plugin: opdrachten voor vaste plekken en voor je eigen indelingen.
+namespace redlight.windows
+
+pub struct Data {
+    pub saved: Vec<Saved> = []
+    /// Het venster dat nu naar zijn plek glijdt.
+    pub slide: Option<Slide> = .None
+}
+
+@derive(Eq)
+pub enum Act {
+    Move { action: Action }
+    Layout { ix: u64 }
+    Save { name: str }
+    Delete { ix: u64 }
+    Gap
+}
+
+fn act(a: Act) -> redlight.Act { .Plugin { act: .Windows { act: a.clone() } } }
+
+pub fn info() -> redlight.plugins.Info {
+    redlight.plugins.Info {
+        key: "windows", symbol: "macwindow.on.rectangle", name: redlight.lang.Name { nl: "Vensterbeheer", en: "Window Management" }
+        about: redlight.lang.Name { nl: "vaste plekken en eigen indelingen", en: "fixed positions and your own layouts" }
+    }
+}
+
+struct Spot { id: str, nl: str, en: str, symbol: str, action: Action, code: u32, name: str }
+
+const SPOTS: [Spot; 17] = [
+    Spot { id: "left-half", nl: "Linkerhelft", en: "Left Half", symbol: "rectangle.lefthalf.filled", action: .LeftHalf, code: 123, name: "←" }
+    Spot { id: "right-half", nl: "Rechterhelft", en: "Right Half", symbol: "rectangle.righthalf.filled", action: .RightHalf, code: 124, name: "→" }
+    Spot { id: "top-half", nl: "Bovenste helft", en: "Top Half", symbol: "rectangle.tophalf.filled", action: .TopHalf, code: 126, name: "↑" }
+    Spot { id: "bottom-half", nl: "Onderste helft", en: "Bottom Half", symbol: "rectangle.bottomhalf.filled", action: .BottomHalf, code: 125, name: "↓" }
+    Spot { id: "maximize", nl: "Volledig scherm vullen", en: "Maximize", symbol: "rectangle.fill", action: .Maximize, code: 36, name: "↩" }
+    Spot { id: "center", nl: "Venster centreren", en: "Center Window", symbol: "rectangle.center.inset.filled", action: .Center, code: 8, name: "C" }
+    Spot { id: "restore", nl: "Vorige plek herstellen", en: "Restore Previous Position", symbol: "arrow.uturn.backward", action: .Restore, code: 51, name: "⌫" }
+    Spot { id: "next-display", nl: "Naar volgend scherm", en: "Move to Next Display", symbol: "display.2", action: .NextDisplay, code: 45, name: "N" }
+    Spot { id: "top-left", nl: "Linksboven", en: "Top Left", symbol: "rectangle.inset.topleft.filled", action: .TopLeft, code: 32, name: "U" }
+    Spot { id: "top-right", nl: "Rechtsboven", en: "Top Right", symbol: "rectangle.inset.topright.filled", action: .TopRight, code: 34, name: "I" }
+    Spot { id: "bottom-left", nl: "Linksonder", en: "Bottom Left", symbol: "rectangle.inset.bottomleft.filled", action: .BottomLeft, code: 38, name: "J" }
+    Spot { id: "bottom-right", nl: "Rechtsonder", en: "Bottom Right", symbol: "rectangle.inset.bottomright.filled", action: .BottomRight, code: 40, name: "K" }
+    Spot { id: "left-third", nl: "Linker derde", en: "Left Third", symbol: "rectangle.leftthird.inset.filled", action: .LeftThird, code: 2, name: "D" }
+    Spot { id: "center-third", nl: "Middelste derde", en: "Center Third", symbol: "rectangle.split.3x1", action: .CenterThird, code: 3, name: "F" }
+    Spot { id: "right-third", nl: "Rechter derde", en: "Right Third", symbol: "rectangle.rightthird.inset.filled", action: .RightThird, code: 5, name: "G" }
+    Spot { id: "left-two-thirds", nl: "Linker twee derde", en: "Left Two Thirds", symbol: "rectangle.leadinghalf.inset.filled", action: .LeftTwoThirds, code: 14, name: "E" }
+    Spot { id: "right-two-thirds", nl: "Rechter twee derde", en: "Right Two Thirds", symbol: "rectangle.trailinghalf.inset.filled", action: .RightTwoThirds, code: 17, name: "T" }
+]
+
+pub fn commands(s: redlight.State) -> Vec<redlight.keys.Command> {
+    let out: Vec<redlight.keys.Command> = []
+    for x in SPOTS {
+        out.push(redlight.keys.Command {
+            id: x.id.clone(), title: x.nl.clone(), en: x.en.clone(), symbol: x.symbol.clone(), act: act(.Move { action: x.action }), code: x.code, name: x.name.clone()
+            group: redlight.lang.Name { nl: "Sneltoetsen voor vensters", en: "Shortcuts for Windows" }
+        })
+    }
+    for ix in 0..s.prefs.layouts.len() {
+        let l = s.prefs.layouts[ix]
+        out.push(redlight.keys.Command {
+            id: l.id.clone(), title: l.name.clone(), en: l.name.clone(), symbol: "rectangle.3.group", act: act(.Layout { ix }), detail: s.lang.say("vensterindeling", "window layout")
+            group: redlight.lang.Name { nl: "Sneltoetsen voor je indelingen", en: "Shortcuts for Your Layouts" }
+        })
+    }
+    out
+}
+
+pub fn save_row(l: redlight.lang.Lang) -> redlight.Row {
+    redlight.command(l, "plus.rectangle.on.rectangle", redlight.lang.Name { nl: "Vensterindeling bewaren", en: "Save Window Layout" }, l.say("zoals alle vensters nu staan", "where all windows are now"), .Toggle { page: .Plugin { id: .Windows } })
+}
+
+pub fn settings(s: redlight.State) -> Vec<redlight.Row> {
+    let l = s.lang
+    [redlight.setting(l, l.say("Vensters", "Windows"), "squareshape.split.2x2", redlight.lang.Name { nl: "Ruimte rond vensters", en: "Space Around Windows" }, l.say("aan de rand en ertussen", "at the edges and in between"), if s.prefs.gap == 0 { l.say("Geen", "None") } else { "${s.prefs.gap} ${l.say("punten", "points")}" }, act(.Gap), .Text)]
+}
+
+/// De pagina vraagt een naam voor de huidige vensterindeling.
+pub fn rows(s: redlight.State) -> Vec<redlight.Row> {
+    let name = std.text.trim(s.text)
+    if name.len() == 0 { return [] }
+    let known = false
+    for l in s.prefs.layouts { if l.name == name { known = true } }
+    [redlight.command(s.lang, "rectangle.3.group", redlight.lang.Name { nl: "Bewaar als “$name”", en: "Save as “$name”" }, if known { s.lang.say("vervangt de vorige", "replaces the previous one") } else { "" }, act(.Save { name: name.clone() }))]
+}
+
+pub fn face(s: redlight.State) -> redlight.Face {
+    redlight.Face { symbol: "rectangle.3.group", hint: s.lang.say("Naam voor deze vensterindeling…", "Name for this window layout…"), empty: s.lang.say("Typ een naam, bijvoorbeeld Werk", "Type a name, for example Work") }
+}
+
+pub fn actions(s: redlight.State, chosen: Option<redlight.Act>) -> Vec<redlight.Action> {
+    let .Some(.Plugin { act: .Windows { act: a } }) = chosen else { return [] }
+    match a {
+        .Move { .. } => [redlight.enter_action(s.lang.say("Venster verplaatsen", "Move Window"))]
+        .Save { .. } => [redlight.enter_action(s.lang.say("Bewaren", "Save"))]
+        .Layout { ix } => [
+            redlight.Action { title: s.lang.say("Verwijderen", "Delete"), caps: ["⌘", "⌫"], key: .Backspace, mods: ui.Mods { cmd: true }, msg: .Run { act: act(.Delete { ix }) } }
+            redlight.enter_action(s.lang.say("Vensters terugzetten", "Restore Windows"))
+        ]
+        .Delete { .. } | .Gap => []
+    }
+}
+
+pub fn run(mut s: redlight.State, a: Act, mut cmds: ui.Cmds<redlight.Msg>) needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc, redlight.mac.Ax, redlight.mac.Libc, std.sys.Fs, std.sys.Clock } {
+    match a {
+        .Move { action } => {
+            // Een sneltoets werkt ook zonder paneel; vraag de voorkeur daarom hier op.
+            let glide = redlight.motion(s) is .Full
+            match apply(action, s.prefs.gap.to_f64(), glide, mut s.plugins.windows.slide, mut s.plugins.windows.saved) {
+                .Done => redlight.hide(mut s)
+                .NoPermission => s.note = redlight.needs_access(s.lang)
+                .NoWindow => s.note = s.lang.say("Er is geen venster om te verplaatsen", "There is no window to move")
+                .Refused => s.note = s.lang.say("Deze app laat zijn venster niet verplaatsen", "This app does not let its window be moved")
+            }
+        }
+        .Layout { ix } => {
+            if ix >= s.prefs.layouts.len() { return }
+            if !redlight.screen.permitted(true) { s.note = redlight.needs_access(s.lang); return }
+            if redlight.layouts.apply(s.prefs.layouts[ix]) > 0 { redlight.hide(mut s) } else { s.note = s.lang.say("Geen van deze vensters is nu open", "None of these windows is open now") }
+        }
+        .Save { name } => save_layout(mut s, name, mut cmds)
+        .Delete { ix } => delete_layout(mut s, ix)
+        .Gap => { s.prefs.gap = redlight.settings.next_gap(s.prefs.gap); redlight.keep_prefs(mut s) }
+    }
+}
+
+/// Bewaart waar alle vensters nu staan.
+fn save_layout(mut s: redlight.State, name: str, mut cmds: ui.Cmds<redlight.Msg>) needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc, redlight.mac.Ax, redlight.mac.Libc, std.sys.Fs, std.sys.Clock } {
+    if !redlight.screen.permitted(true) { s.note = redlight.needs_access(s.lang); return }
+    let now = redlight.layouts.capture()
+    let n = now.len()
+    if n == 0 { s.note = s.lang.say("Er zijn geen vensters om te bewaren", "There are no windows to save"); return }
+    let known = false
+    for i in 0..s.prefs.layouts.len() {
+        if s.prefs.layouts[i].name == name { s.prefs.layouts[i].windows = now.clone(); known = true }
+    }
+    if !known {
+        let max = redlight.layouts.MAX
+        if s.prefs.layouts.len() >= max { s.note = s.lang.say("Er passen er $max; verwijder er eerst een", "There is room for $max; delete one first"); return }
+        s.prefs.layouts.push(redlight.layouts.Layout { id: "layout-${s.now}", name: name.clone(), windows: now })
+    }
+    redlight.commands_changed(mut s)
+    redlight.show(mut s, .Search, mut cmds)
+    s.note = s.lang.say("“$name” bewaard met $n vensters. Een sneltoets kies je bij Instellingen", "“$name” saved with $n windows. Choose a shortcut in Settings")
+}
+
+fn delete_layout(mut s: redlight.State, ix: u64) needs { redlight.mac.Libc, std.sys.Fs } {
+    if ix >= s.prefs.layouts.len() { return }
+    let name = s.prefs.layouts[ix].name.clone()
+    if !s.asked { s.asked = true; s.note = s.lang.say("Druk nog een keer op ⌘⌫ om “$name” te verwijderen", "Press ⌘⌫ again to delete “$name”"); return }
+    s.asked = false
+    let gone = s.prefs.layouts[ix].id.clone()
+    s.prefs.layouts = [l.clone() for l in s.prefs.layouts if l.id != gone]
+    s.prefs.binds = [b.clone() for b in s.prefs.binds if b.id != gone]
+    s.note = s.lang.say("“$name” is verwijderd", "“$name” was deleted")
+    redlight.commands_changed(mut s)
+}

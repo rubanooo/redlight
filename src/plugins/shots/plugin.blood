@@ -1,0 +1,119 @@
+/// Schermafbeeldingen als plugin: de recente op een pagina, en opdrachten om er een te maken of te lezen.
+namespace redlight.shots
+
+pub struct Data {
+    pub list: Vec<Shot> = []
+    /// Een schermafbeelding die gemaakt of gelezen wordt.
+    pub job: Option<Job> = .None
+}
+
+@derive(Eq)
+pub enum Act {
+    Paste { path: str }
+    /// Laat je een deel van het scherm kiezen; met `text` komt alleen de tekst eruit op het klembord.
+    Capture { text: bool }
+    /// Kopieert de tekst uit een afbeelding.
+    Read { path: str }
+}
+
+fn act(a: Act) -> redlight.Act { .Plugin { act: .Shots { act: a.clone() } } }
+
+pub fn info() -> redlight.plugins.Info {
+    redlight.plugins.Info {
+        key: "shots", symbol: "photo.on.rectangle", name: redlight.lang.Name { nl: "Schermafbeeldingen", en: "Screenshots" }
+        about: redlight.lang.Name { nl: "maken, terugvinden en tekst eruit lezen", en: "take, find and read text from them" }
+    }
+}
+
+pub fn commands() -> Vec<redlight.keys.Command> {
+    [
+        redlight.keys.Command { id: "shots", title: "Schermafbeeldingen", en: "Screenshots", symbol: "photo.on.rectangle", act: .Toggle { page: .Plugin { id: .Shots } }, code: 1, name: "S" }
+        redlight.keys.Command { id: "capture", title: "Schermafbeelding maken", en: "Take Screenshot", symbol: "camera.viewfinder", act: act(.Capture { text: false }), code: 21, name: "4" }
+        redlight.keys.Command { id: "capture-text", title: "Tekst van scherm kopiëren", en: "Copy Text from Screen", symbol: "text.viewfinder", act: act(.Capture { text: true }), code: 15, name: "R" }
+    ]
+}
+
+pub fn rows(s: redlight.State) -> Vec<redlight.Row> {
+    let text = std.text.lower(std.text.trim(s.text))
+    let out: Vec<redlight.Row> = []
+    for shot in s.plugins.shots.list {
+        let name = redlight.spotlight.file_name(shot.path)
+        if !std.text.lower(name).contains(text) { continue }
+        out.push(redlight.Row { icon: .File { path: shot.path.clone() }, title: name, detail: "", kind: redlight.dates.distance(shot.day, s.today, s.lang), act: act(.Paste { path: shot.path.clone() }) })
+    }
+    if !s.sees_all && !s.search.active() { out.push(redlight.file_access_row(s.lang)) }
+    out
+}
+
+pub fn face(s: redlight.State) -> redlight.Face {
+    redlight.Face {
+        symbol: "photo.on.rectangle", hint: s.lang.say("Zoek in je schermafbeeldingen…", "Search your screenshots…")
+        empty: if s.search.active() { s.lang.say("Zoeken…", "Searching…") } else { s.lang.say("Geen schermafbeeldingen gevonden", "No screenshots found") }
+    }
+}
+
+pub fn peek(a: Act) -> Option<redlight.Peek> { if a is .Paste { path } { .Some(redlight.Peek { path: path.clone() }) } else { .None } }
+
+/// De tekst uit een afbeelding halen kan ook bij een afbeelding in de klembordgeschiedenis.
+pub fn actions(s: redlight.State, chosen: Option<redlight.Act>) -> Vec<redlight.Action> {
+    let own: Option<str> = if chosen is .Some(.Plugin { act: .Shots { act: .Paste { path } } }) { .Some(path.clone()) } else { .None }
+    let path: str = if own is .Some(p) { p.clone() } else if s.peek is .Some(p) && p.path.starts_with("${redlight.data_dir(s.home)}/images/") { p.path.clone() } else { return [] }
+    let out: Vec<redlight.Action> = [redlight.Action { title: s.lang.say("Tekst kopiëren", "Copy Text"), caps: ["⌘", "T"], key: .Char { ch: 't' }, mods: ui.Mods { cmd: true }, msg: .Run { act: act(.Read { path: path.clone() }) } }]
+    if own is .Some(_) {
+        out.push(redlight.reveal_action(s.lang, path))
+        out.push(redlight.enter_action(s.lang.say("Plakken", "Paste")))
+    }
+    out
+}
+
+pub fn stop(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc } {
+    if s.plugins.shots.job is .Some(job) { job.task.forget(); s.plugins.shots.job = .None }
+}
+
+pub fn run(mut s: redlight.State, a: Act, mut cmds: ui.Cmds<redlight.Msg>) needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc, redlight.mac.Ax, redlight.mac.Libc, std.sys.Fs } {
+    let dir = redlight.data_dir(s.home)
+    match a {
+        .Paste { path } => {
+            let .Some(entry) = redlight.board.from_file(path, dir, s.lang) else { s.note = s.lang.say("Deze afbeelding is niet te lezen", "This image cannot be read"); return }
+            redlight.paste(mut s, move entry, s.prefs.keep, mut cmds)
+        }
+        .Capture { text } => {
+            if s.plugins.shots.job is .Some(_) { s.note = s.lang.say("Nog bezig met de vorige schermafbeelding", "Still working on the previous screenshot"); return }
+            // Het paneel mag niet mee op de foto.
+            redlight.vanish(mut s)
+            s.plugins.shots.job = .Some(capture(dir, text))
+        }
+        .Read { path } => {
+            if s.plugins.shots.job is .Some(_) { return }
+            s.note = s.lang.say("Tekst lezen…", "Reading text…")
+            s.plugins.shots.job = .Some(read_text(path, dir, false))
+        }
+    }
+}
+
+/// Gaat verder met een schermafbeelding zodra macOS klaar is.
+pub fn work(mut s: redlight.State, mut cmds: ui.Cmds<redlight.Msg>) needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc, redlight.mac.Libc, std.sys.Fs, std.sys.Clock } {
+    let .Some(job) = s.plugins.shots.job else { return }
+    if !job.task.done() { return }
+    job.task.forget()
+    s.plugins.shots.job = .None
+    let dir = redlight.data_dir(s.home)
+    match job.step {
+        .Capture => {}
+        .CaptureText => s.plugins.shots.job = after_capture(dir)
+        .Read { captured } => {
+            let text = take_text(dir)
+            if text.len() == 0 {
+                if captured { redlight.show(mut s, .Search, mut cmds) }
+                s.note = s.lang.say("Geen tekst gevonden in de afbeelding", "No text found in the image")
+                return
+            }
+            let entry = redlight.board.Entry { text, app: s.lang.say("Schermafbeelding", "Screenshot") }
+            if !redlight.copy(mut s, entry) { return }
+            let kept = redlight.plugins.copied(mut s, move entry, s.prefs.keep)
+            // Laat na een opname zien wat er gelezen is.
+            if captured { redlight.show(mut s, if kept { .Plugin { id: .Clipboard } } else { .Search }, mut cmds) } else { redlight.refresh(mut s) }
+            s.note = s.lang.say("Tekst gekopieerd", "Text copied")
+        }
+    }
+}

@@ -1,0 +1,154 @@
+/// Claude als plugin: een pagina met het gesprek, en opdrachten voor gekopieerde tekst.
+namespace redlight.claude
+
+@derive(Eq)
+pub enum Act {
+    /// Stelt `text` als vraag in een nieuw gesprek.
+    Ask { text: str }
+    /// Doet iets met de gekopieerde tekst.
+    Text { job: Job }
+    Model
+    /// Kopieert het laatste antwoord.
+    Copy
+    /// Begint een nieuw gesprek.
+    New
+}
+
+const PAGE: redlight.Page = redlight.Page.Plugin { id: .Claude }
+
+fn act(a: Act) -> redlight.Act { .Plugin { act: .Claude { act: a.clone() } } }
+
+pub fn info() -> redlight.plugins.Info {
+    redlight.plugins.Info {
+        key: "claude", symbol: "sparkles", name: redlight.lang.Name { nl: "Claude AI", en: "Claude" }
+        about: redlight.lang.Name { nl: "vragen stellen en teksten bewerken", en: "ask questions and edit text" }
+    }
+}
+
+pub fn commands(l: redlight.lang.Lang) -> Vec<redlight.keys.Command> {
+    let out: Vec<redlight.keys.Command> = [redlight.keys.Command { id: "ask", title: "Vraag Claude", en: "Ask Claude", symbol: "sparkles", act: .Toggle { page: PAGE }, code: 0, name: "A" }]
+    let jobs: [(str, str, str, str, Job); 4] = [
+        ("summarize", "Gekopieerde tekst samenvatten", "Summarize Copied Text", "text.redaction", .Summarize)
+        ("translate", "Gekopieerde tekst vertalen", "Translate Copied Text", "character.bubble", .Translate)
+        ("rewrite", "Gekopieerde tekst herschrijven", "Rewrite Copied Text", "pencil.line", .Rewrite)
+        ("explain", "Gekopieerde tekst uitleggen", "Explain Copied Text", "questionmark.bubble", .Explain)
+    ]
+    for j in jobs { out.push(redlight.keys.Command { id: j.0.clone(), title: j.1.clone(), en: j.2.clone(), symbol: j.3.clone(), act: act(.Text { job: j.4 }), detail: l.say("met Claude", "with Claude") }) }
+    out
+}
+
+/// De regel onder de zoekresultaten waarmee je de zoektekst aan Claude vraagt.
+pub fn offer(l: redlight.lang.Lang, text: str) -> redlight.Row {
+    redlight.Row { side: .Caps { caps: ["⇥"] }, ..redlight.command(l, "sparkles", redlight.lang.Name { nl: "Vraag Claude", en: "Ask Claude" }, "“$text”", act(.Ask { text: text.clone() })) }
+}
+
+pub fn settings(s: redlight.State) -> Vec<redlight.Row> {
+    let l = s.lang
+    let model = s.prefs.model
+    let about = if model == "haiku" { l.say("het snelst", "fastest") } else if model == "opus" { l.say("het slimst, verbruikt het meest", "smartest, uses the most") } else { l.say("snel en slim", "fast and smart") }
+    let name = "${std.text.upper(model[0..1])}${model[1..model.len()]}"
+    [redlight.setting(l, "Claude", "sparkles", redlight.lang.Name { nl: "Model van Claude", en: "Claude Model" }, about, name, act(.Model), .Text)]
+}
+
+pub fn face(s: redlight.State) -> redlight.Face {
+    redlight.Face { symbol: "sparkles", hint: if s.plugins.claude.turns.len() > 0 { s.lang.say("Vraag door…", "Ask a follow-up…") } else { s.lang.say("Vraag Claude iets…", "Ask Claude something…") } }
+}
+
+/// De laatste vraag met het antwoord eronder.
+pub fn paper(s: redlight.State, width: f32) -> redlight.paper.Paper {
+    let t = s.plugins.claude
+    let n = t.turns.len()
+    if n == 0 { return redlight.paper.Paper { hint: s.lang.say("Typ een vraag en druk op ↩. Claude ziet alleen wat je hier vraagt.", "Type a question and press ↩. Claude only sees what you ask here.") } }
+    let text = if t.error.len() > 0 { t.error.clone() } else { t.answer() }
+    redlight.paper.Paper {
+        key: "$n", title: redlight.board.preview(t.turns[n - 1].shown, 200)
+        lines: if text.len() == 0 { [] } else { redlight.paper.wrap(text, width) }
+        waiting: if t.busy() { s.lang.say("Claude denkt na…", "Claude is thinking…") } else { "" }
+    }
+}
+
+pub fn actions(s: redlight.State, chosen: Option<redlight.Act>) -> Vec<redlight.Action> {
+    let l = s.lang
+    if s.page is .Search {
+        let out: Vec<redlight.Action> = []
+        let text = std.text.trim(s.text)
+        if text.len() >= 2 { out.push(redlight.Action { title: "", caps: [], key: .Tab, msg: .Run { act: act(.Ask { text: text.clone() }) }, shown: false }) }
+        if chosen is .Some(.Plugin { act: .Claude { act: .Ask { .. } } }) { out.push(redlight.enter_action(l.say("Vraag Claude", "Ask Claude"))) }
+        return out
+    }
+    if s.page != PAGE || s.plugins.claude.turns.len() == 0 && std.text.trim(s.text).len() == 0 { return [] }
+    let cmd = ui.Mods { cmd: true }
+    let out: Vec<redlight.Action> = []
+    if s.plugins.claude.turns.len() > 0 { out.push(redlight.Action { title: l.say("Nieuw gesprek", "New Chat"), caps: ["⌘", "N"], key: .Char { ch: 'n' }, mods: cmd, msg: .Run { act: act(.New) } }) }
+    if s.plugins.claude.busy() { return out }
+    let ready = s.plugins.claude.answer().len() > 0
+    if ready { out.push(redlight.Action { title: l.say("Kopiëren", "Copy"), caps: ["⌘", "↩"], key: .Enter, mods: cmd, msg: .Run { act: act(.Copy) } }) }
+    if std.text.trim(s.text).len() > 0 { out.push(redlight.enter_action(l.say("Vraag Claude", "Ask Claude"))) } else if ready { out.push(redlight.enter_action(l.say("Plakken", "Paste"))) }
+    out
+}
+
+/// Stelt een vraag; `fresh` begint een nieuw gesprek.
+fn ask(mut s: redlight.State, shown: str, sent: str, fresh: bool, mut cmds: ui.Cmds<redlight.Msg>) needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc, redlight.mac.Libc, std.sys.Fs, std.sys.Clock } {
+    let dir = redlight.data_dir(s.home)
+    if fresh { s.plugins.claude.stop(dir); s.plugins.claude = Talk {} }
+    if !s.visible || s.page != PAGE { redlight.show(mut s, PAGE, mut cmds) }
+    s.text = ""
+    redlight.rewind(mut s)
+    let .Some(bin) = program(s.home) else { s.note = s.lang.say("Claude Code staat niet op deze Mac. Installeer het via claude.com/claude-code", "Claude Code is not on this Mac. Install it from claude.com/claude-code"); return }
+    if !s.plugins.claude.ask(bin, dir, s.prefs.model, s.lang, shown, sent) { s.note = s.lang.say("De vraag kon niet worden verstuurd", "The question could not be sent") }
+    redlight.refresh(mut s)
+}
+
+/// Doet iets met de tekst op het klembord.
+fn ask_copied(mut s: redlight.State, job: Job, mut cmds: ui.Cmds<redlight.Msg>) needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc, redlight.mac.Libc, std.sys.Fs, std.sys.Clock } {
+    let text = std.text.trim(redlight.board.text_now() ?? "").clone()
+    if text.len() == 0 || text.len() > MAX_TEXT {
+        if !s.visible { redlight.show(mut s, .Search, mut cmds) }
+        s.note = if text.len() == 0 { s.lang.say("Kopieer eerst een tekst. Wachtwoorden uit een wachtwoordmanager tellen niet mee", "Copy some text first. Passwords from a password manager do not count") } else { s.lang.say("Deze tekst is te lang voor Claude", "This text is too long for Claude") }
+        return
+    }
+    ask(mut s, "${job.title(s.lang)}: ${redlight.board.preview(text, 200)}", job.prompt(text, s.lang), true, mut cmds)
+}
+
+fn answer_entry(s: redlight.State) -> redlight.board.Entry { redlight.board.Entry { text: s.plugins.claude.answer(), app: "Claude" } }
+
+/// ↩ in het gesprek: de volgende vraag stellen, of zonder tekst het antwoord plakken.
+pub fn enter(mut s: redlight.State, mut cmds: ui.Cmds<redlight.Msg>) needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc, redlight.mac.Ax, redlight.mac.Libc, std.sys.Fs, std.sys.Clock } {
+    let text = std.text.trim(s.text).clone()
+    if s.plugins.claude.busy() { s.note = s.lang.say("Claude is nog bezig; stop met esc", "Claude is still working; stop with esc"); return }
+    if text.len() > 0 { s.note = ""; ask(mut s, text, text, false, mut cmds); return }
+    if s.plugins.claude.answer().len() > 0 { redlight.paste(mut s, answer_entry(s), s.prefs.keep, mut cmds) }
+}
+
+/// Esc stopt eerst het antwoord.
+pub fn escape(mut s: redlight.State) -> bool needs { redlight.mac.Cf, redlight.mac.Objc, std.sys.Fs } {
+    if !s.plugins.claude.busy() { return false }
+    s.plugins.claude.stop(redlight.data_dir(s.home))
+    s.note = s.lang.say("Gestopt", "Stopped")
+    redlight.refresh(mut s)
+    true
+}
+
+pub fn run(mut s: redlight.State, a: Act, mut cmds: ui.Cmds<redlight.Msg>) needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc, redlight.mac.Libc, std.sys.Fs, std.sys.Clock } {
+    match a {
+        .Ask { text } => ask(mut s, text, text, true, mut cmds)
+        .Text { job } => ask_copied(mut s, job, mut cmds)
+        .Model => { s.prefs.model = next_model(s.prefs.model); redlight.keep_prefs(mut s) }
+        .Copy => {
+            let entry = answer_entry(s)
+            if !redlight.copy(mut s, entry) { return }
+            let _ = redlight.plugins.copied(mut s, move entry, false)
+            redlight.hide(mut s)
+        }
+        .New => {
+            s.plugins.claude.stop(redlight.data_dir(s.home))
+            s.plugins.claude = Talk {}
+            redlight.show(mut s, PAGE, mut cmds)
+        }
+    }
+}
+
+/// Haalt op wat er van het antwoord bij kwam.
+pub fn work(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc, std.sys.Fs } {
+    if s.plugins.claude.poll(redlight.data_dir(s.home), s.lang) && s.page == PAGE { redlight.refresh(mut s) }
+}

@@ -161,22 +161,10 @@ fn screens() -> Vec<redlight.mac.Rect> needs { redlight.mac.Cf, redlight.mac.Obj
     out
 }
 
-/// Of Redlight andere vensters mag bedienen; met `ask` toont macOS zo nodig zijn eigen vraag.
-pub fn permitted(ask: bool) -> bool needs { redlight.mac.Cf, redlight.mac.Objc, redlight.mac.Ax } {
-    if !ask { return redlight.mac.Ax.trusted(.None) != 0 }
-    let pool = redlight.mac.Objc.pool_push()
-    defer redlight.mac.Objc.pool_pop(pool)
-    let key = redlight.mac.string_create("AXTrustedCheckOptionPrompt")
-    defer redlight.mac.Cf.release(key)
-    let yes = redlight.mac.Objc.number_bool(redlight.mac.Objc.number_class(), true)
-    let options = redlight.mac.Objc.dictionary(redlight.mac.Objc.dictionary_class(), yes, key)
-    redlight.mac.Ax.trusted(.Some(options)) != 0
-}
-
 /// Voert `action` uit op het actieve venster, met `gap` punten ruimte eromheen, en onthoudt in
 /// `saved` waar het stond. Met `glide` zet `step` het venster daarna in stappen op zijn plek.
 pub fn apply(action: Action, gap: f64, glide: bool, mut slide: Option<Slide>, mut saved: Vec<Saved>) -> Outcome needs { redlight.mac.Cf, redlight.mac.Objc, redlight.mac.Ax, std.sys.Clock } {
-    if !permitted(true) { return .NoPermission }
+    if !redlight.screen.permitted(true) { return .NoPermission }
     let pool = redlight.mac.Objc.pool_push()
     defer redlight.mac.Objc.pool_pop(pool)
     let ws = redlight.mac.Objc.shared_workspace(redlight.mac.Objc.workspace_class())
@@ -222,20 +210,3 @@ pub fn apply(action: Action, gap: f64, glide: bool, mut slide: Option<Slide>, mu
     .Done
 }
 
-/// Waar een paneel van `w` bij `h` komt: op het scherm met de muis, iets boven het midden. De
-/// oorsprong ligt linksonder, zoals macOS die voor eigen vensters gebruikt.
-pub fn panel_origin(w: f64, h: f64) -> redlight.mac.Point needs { redlight.mac.Cf, redlight.mac.Objc } {
-    let pool = redlight.mac.Objc.pool_push()
-    defer redlight.mac.Objc.pool_pop(pool)
-    let mouse = redlight.mac.Objc.mouse(redlight.mac.Objc.event_class())
-    let list = redlight.mac.Objc.screens(redlight.mac.Objc.screen_class())
-    let on = redlight.mac.Rect { x: 0.0, y: 0.0, w, h }
-    for i in 0..redlight.mac.Cf.array_count(list) {
-        let s = redlight.mac.Cf.array_at(list, i)
-        let f = redlight.mac.Objc.screen_frame(s)
-        let has = mouse.x >= f.x && mouse.x <= f.x + f.w && mouse.y >= f.y && mouse.y <= f.y + f.h
-        if has || i == 0 { on = redlight.mac.Objc.screen_visible(s) }
-        if has { break }
-    }
-    redlight.mac.Point { x: std.f64.round(on.x + (on.w - w) / 2.0), y: std.f64.round(on.y + (on.h - h) * 0.62) }
-}

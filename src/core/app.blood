@@ -20,106 +20,40 @@ pub const ROWS: u64 = 8
 /// Zoveel passen er onder de rekenkaart.
 const ROWS_UNDER_CARD: u64 = 3
 
-@derive(Copy, Eq, Show)
-pub enum Page { Search, Clipboard, Shots, Settings, NameLayout }
-
-/// Een instelling die je met ↩ omzet.
-@derive(Copy, Eq, Show)
-pub enum Pref { Login, Keep, Limit, Paste, Animate, Preview, Gap }
-
-/// Wat er gebeurt als je een regel kiest.
-@derive(Eq)
-pub enum Act {
-    Copy { text: str }
-    Open { path: str }
-    Link { url: str }
-    Paste { ix: u64 }
-    /// Een schermafbeelding op schijf.
-    Shot { path: str }
-    ShowShots
-    /// Laat je een deel van het scherm kiezen; met `text` komt alleen de tekst eruit op het klembord.
-    Capture { text: bool }
-    Window { action: windows.Action }
-    ShowClipboard
-    ShowSettings
-    /// Vraagt een naam voor de huidige vensterindeling, en bewaart hem daarna.
-    NameLayout
-    SaveLayout { name: str }
-    Layout { ix: u64 }
-    Change { pref: Pref }
-    /// Neemt een nieuwe sneltoets op voor opdracht `ix`.
-    Record { ix: u64 }
-    ResetKeys
-    ClearClipboard
-    Quit
-}
-
-@derive(Eq)
-pub enum Icon {
-    /// Het eigen pictogram van een app of bestand.
-    File { path: str }
-    Symbol { name: str }
-}
-
-/// Wat er rechts op een regel staat.
-@derive(Eq)
-pub enum Side { Text, Switch { on: bool }, Caps { caps: Vec<str> }, Recording }
-
-/// Een regel in de lijst.
-@derive(Eq)
-pub struct Row {
-    pub icon: Icon
-    pub title: str
-    pub detail: str
-    pub kind: str
-    pub act: Act
-    pub side: Side = .Text
-    /// Het kopje boven deze regel, of leeg.
-    pub head: str = ""
-    /// Andere woorden waarop deze regel te vinden is, zoals de naam in de andere taal.
-    pub also: str = ""
-    /// Een vaste naam voor een opdracht, los van de taal.
-    pub id: str = ""
-}
-
 pub enum Msg {
-    Toggle { page: Page }
+    /// Een sneltoets of vaste knop; werkt ook als het paneel dicht is.
+    Shortcut { act: Act }
+    /// Een knop bij de gekozen regel of pagina.
+    Run { act: Act }
     Focused { on: bool }
     Typed { text: str }
     Move { by: i64 }
     /// `precise` is een trackpad: de lijst volgt dan je vingers. Een muiswiel geeft stappen.
     Wheel { dy: f32, precise: bool }
-    /// Zet het glijdende venster een stap verder.
-    Slide
     /// Laat de lijst een stap verder glijden.
     Glide
     Pick { ix: u64 }
     Activate
-    Reveal
-    Delete
-    /// Zet het gekozen klemborditem vast of los.
-    Pin
-    /// Kopieert de tekst uit de gekozen afbeelding.
-    ReadText
-    Capture { text: bool }
+    Reveal { path: str }
     Escape
-    Window { action: windows.Action }
     /// Tijdens het opnemen van een sneltoets: een toets, alleen hulptoetsen, of losse tekst.
     Pressed { key: ui.KeyIn, mods: ui.Mods }
     Held { mods: ui.Mods }
     Bare
+    /// Zet de sneltoets van opdracht `ix` uit.
+    Unbind { ix: u64 }
     /// macOS weigerde deze sneltoetsen.
     Refused { keys: Vec<str> }
-    Layout { ix: u64 }
-    /// Laadt voorbeelden en koersen verder.
+    /// Laadt het voorbeeld verder.
     Tick
+    /// Een plugin is ergens mee bezig, zie `plugins.pace`.
+    Beat { id: plugins.Id }
     /// Laat het paneel een stap verder openen, sluiten, groeien of krimpen.
     Grow
     /// Het plaatje van het voorbeeld staat in het venster.
-    Uploaded { image: ui.ImageId }
+    Uploaded { image: ui.ImageId, w: f32, h: f32 }
     PollSearch
     PressPaste
-    Quit
 }
 
 /// Wat er met de focus van het venster moet gebeuren.
@@ -146,8 +80,12 @@ pub struct State {
     pub focus: Focus = .Fine
     pub text: str = ""
     pub rows: Vec<Row> = []
-    /// De uitkomst als er een som in de zoekbalk staat.
-    pub answer: Option<answers.Card> = .None
+    /// Het antwoord dat boven de resultaten staat, zoals de uitkomst van een som.
+    pub card: Option<Card> = .None
+    /// De tekst van een pagina zonder lijst.
+    pub paper: Option<paper.Paper> = .None
+    /// Wat het voorbeeld bij de gekozen regel toont.
+    pub peek: Option<Peek> = .None
     /// Hoeveel het paneel mag bewegen; volgt "Verminder beweging" van macOS.
     pub motion: ui.MotionPref = .Full
     pub selected: u64 = 0
@@ -166,11 +104,6 @@ pub struct State {
     /// Of Spotlight ook beschermde mappen aan Redlight laat zien.
     pub sees_all: bool = true
     pub search: spotlight.Search = spotlight.Search {}
-    pub history: clipboard.History = clipboard.History {}
-    pub seen: i64 = -1
-    pub saved: Vec<windows.Saved> = []
-    /// Het venster dat nu naar zijn plek glijdt.
-    pub slide: Option<windows.Slide> = .None
     pub prefs: settings.Settings = settings.Settings {}
     pub login: mac.Login = .Off
     /// De opdracht waarvoor een sneltoets wordt opgenomen, en de hulptoetsen die nu vastzitten.
@@ -188,12 +121,12 @@ pub struct State {
     pub opened_files: Vec<str> = []
     /// Wat er onder Recent staat: paden en opdrachten, het laatst gebruikte eerst.
     pub recent: Vec<str> = []
-    pub commands: Vec<keys.Command> = keys.all([])
-    pub fetch: rates.Fetch = rates.Fetch {}
+    /// Alles waar een sneltoets op kan, van de kern en van de plugins die aan staan.
+    pub commands: Vec<keys.Command> = []
     pub look: preview.Preview = preview.Preview {}
-    pub shots: Vec<shots.Shot> = []
-    /// Een schermafbeelding die gemaakt of gelezen wordt.
-    pub job: Option<shots.Job> = .None
+    /// Het voorbeeld is bij deze lijst al getoond.
+    pub keep_split: bool = false
+    pub plugins: plugins.Data = plugins.Data {}
 }
 
 pub fn data_dir(home: str) -> str { "$home/Library/Application Support/Redlight" }
@@ -206,20 +139,28 @@ pub fn recorder_id() -> ui.Id { ui.key("glass").child("root").child("bar").child
 
 /// Bouwt de regels opnieuw op uit de huidige toestand.
 pub fn refresh(mut s: State) {
-    s.answer = if s.page is .Search { answers.find(std.text.trim(s.text), s.today, s.fetch.rates, s.lang) } else { .None }
+    s.commands = shortcuts(s)
+    s.card = if s.page is .Search { plugins.card(s, std.text.trim(s.text)) } else { .None }
     s.rows = match s.page {
         .Search => search_rows(s)
-        .Clipboard => clipboard_rows(s)
-        .Shots => shot_rows(s)
         .Settings => settings_rows(s)
-        .NameLayout => naming_rows(s)
+        .Plugin { id } => plugins.rows(id, s)
     }
     if s.selected >= s.rows.len() { s.selected = if s.rows.len() == 0 { 0 } else { s.rows.len() - 1 } }
-    if s.scrolled { limit(mut s) } else { follow(mut s) }
+    s.paper = if s.page is .Plugin { id } { plugins.paper(id, s, WIDTH - 52.0) } else { .None }
+    s.peek = peek(s)
+    if s.scrolled || s.paper is .Some(_) { limit(mut s) } else { follow(mut s) }
+}
+
+/// Alles waar een sneltoets op kan. Het paneel zelf openen staat vooraan.
+pub fn shortcuts(s: State) -> Vec<keys.Command> {
+    let out: Vec<keys.Command> = [keys.Command { id: "open", title: "Redlight openen", en: "Open Redlight", symbol: "magnifyingglass", act: .Toggle { page: .Search }, code: 49, name: "Spatie" }]
+    for c in move plugins.commands(s) { out.push(move c) }
+    out
 }
 
 /// Het aantal vaste regels bovenaan: 1 als de rekenkaart er staat, anders 0.
-pub fn State.pinned(s: State) -> u64 { if s.answer is .Some(_) && s.rows.len() > 0 { 1 } else { 0 } }
+pub fn State.pinned(s: State) -> u64 { if s.card is .Some(_) && s.rows.len() > 0 { 1 } else { 0 } }
 
 /// Hoeveel gewone regels er tegelijk in beeld passen.
 pub fn State.room(s: State) -> u64 { if s.pinned() > 0 { ROWS_UNDER_CARD } else { ROWS } }
@@ -235,8 +176,8 @@ pub fn State.top_of(s: State, ix: u64) -> f32 {
 }
 
 /// De hoogte van alle gewone regels samen, en van het deel dat in beeld past.
-fn State.content(s: State) -> f32 { s.top_of(s.rows.len()) }
-pub fn State.frame(s: State) -> f32 { s.room().to_f32() * ROW_HEIGHT }
+fn State.content(s: State) -> f32 { if s.paper is .Some(p) { p.content() } else { s.top_of(s.rows.len()) } }
+pub fn State.frame(s: State) -> f32 { if s.paper is .Some(_) { HEIGHT - CHROME - 10.0 - paper.HEAD } else { s.room().to_f32() * ROW_HEIGHT } }
 
 /// Schuift de lijst zo dat de gekozen regel in beeld is.
 fn follow(mut s: State) {
@@ -262,11 +203,11 @@ fn limit(mut s: State) {
 /// Terug naar het begin, zonder te glijden.
 fn rewind(mut s: State) { s.scroll = 0.0; s.scroll_to = 0.0; s.scrolled = false }
 
-fn command(l: lang.Lang, symbol: str, name: lang.Name, detail: str, act: Act) -> Row {
-    Row {
-        icon: .Symbol { name: symbol.clone() }, title: l.say(name.nl, name.en), detail: detail.clone(), kind: l.say("Opdracht", "Command")
-        act: act.clone(), also: if name.nl == name.en { "" } else { l.say(name.en, name.nl) }, id: name.nl.clone()
-    }
+/// Kiest de regel met deze handeling, als die er is.
+fn choose(mut s: State, act: Act) {
+    for i in 0..s.rows.len() { if s.rows[i].act == act { s.selected = i } }
+    s.scrolled = false
+    follow(mut s)
 }
 
 const PRIVACY: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_"
@@ -286,20 +227,14 @@ fn commands(s: State) -> Vec<Row> {
     let l = s.lang
     let out: Vec<Row> = []
     for c in s.commands {
-        let side: Side = if keys.chord(s.prefs.binds, c) is .Some(k) { .Caps { caps: shown_caps(k, s.lang) } } else { .Text }
-        match c.does {
-            .Open => {}
-            .Clipboard => out.push(Row { side, ..command(l, c.symbol, lang.Name { nl: c.title.clone(), en: c.en.clone() }, "", .ShowClipboard) })
-            .Shots => out.push(Row { side, ..command(l, c.symbol, lang.Name { nl: c.title.clone(), en: c.en.clone() }, "", .ShowShots) })
-            .Capture { text } => out.push(Row { side, ..command(l, c.symbol, lang.Name { nl: c.title.clone(), en: c.en.clone() }, "", .Capture { text }) })
-            .Window { action } => out.push(Row { side, ..command(l, c.symbol, lang.Name { nl: c.title.clone(), en: c.en.clone() }, "", .Window { action }) })
-            .Layout { ix } => out.push(Row { side, ..command(l, c.symbol, lang.Name { nl: c.title.clone(), en: c.en.clone() }, l.say("vensterindeling", "window layout"), .Layout { ix }) })
-        }
+        // Het paneel openen heeft geen zin als je er al in zit.
+        if c.act == (.Toggle { page: .Search }) { continue }
+        let side: Side = if keys.chord(s.prefs.binds, c) is .Some(k) { .Caps { caps: shown_caps(k, l) } } else { .Text }
+        out.push(Row { side, ..command(l, c.symbol, lang.Name { nl: c.title.clone(), en: c.en.clone() }, c.detail, c.act) })
     }
-    out.push(command(l, "plus.rectangle.on.rectangle", lang.Name { nl: "Vensterindeling bewaren", en: "Save Window Layout" }, l.say("zoals alle vensters nu staan", "where all windows are now"), .NameLayout))
-    out.push(Row { side: .Caps { caps: ["⌘", ","] }, ..command(l, "gearshape", lang.Name { nl: "Instellingen", en: "Settings" }, "", .ShowSettings) })
+    for row in move plugins.extras(s) { out.push(move row) }
+    out.push(Row { side: .Caps { caps: ["⌘", ","] }, ..command(l, "gearshape", lang.Name { nl: "Instellingen", en: "Settings" }, "", .Toggle { page: .Settings }) })
     out.push(command(l, "accessibility", lang.Name { nl: "Toegankelijkheid instellen", en: "Set Up Accessibility" }, l.say("voor plakken en vensterbeheer", "for pasting and window management"), .Link { url: "${PRIVACY}Accessibility" }))
-    out.push(command(l, "trash", lang.Name { nl: "Klembordgeschiedenis wissen", en: "Clear Clipboard History" }, l.say("vastgezette items blijven", "pinned items stay"), .ClearClipboard))
     out.push(command(l, "power", lang.Name { nl: "Redlight stoppen", en: "Quit Redlight" }, "", .Quit))
     out
 }
@@ -442,7 +377,7 @@ fn search_rows(s: State) -> Vec<Row> {
         if std.text.lower(c.title).contains(std.text.lower(text)) || matches(c.also, text) { found.push(c.clone()) }
     }
     // Komt de tekst nergens letterlijk in voor, dan was het misschien een typfout.
-    if s.answer is .None && !literal(found, text) {
+    if s.card is .None && !literal(found, text) {
         let near: Vec<Row> = []
         for errors in 1..3u64 {
             for a in s.apps { if typo.distance(text, all_names(a.name, a.also)) == .Some(errors) { near.push(open_row(s, a.path, a.name, true)) } }
@@ -459,49 +394,14 @@ fn search_rows(s: State) -> Vec<Row> {
     }
     for hit in s.files { if !lists(found, .Open { path: hit.path.clone() }) { found.push(open_row(s, hit.path, hit.name, false)) } }
     let out: Vec<Row> = []
-    if s.answer is .Some(a) {
+    if s.card is .Some(a) {
         out.push(Row { icon: .Symbol { name: "equal.square.fill" }, title: a.right.clone(), detail: "", kind: "", act: .Copy { text: a.copy.clone() } })
     }
     for row in promote(s, text, found) { out.push(row.clone()) }
+    // Pas als Spotlight klaar is mag dit bovenaan staan, anders kiest een snelle ↩ het in plaats van een bestand.
+    if text.len() >= 2 && (out.len() > 0 || !s.search.active()) { for row in move plugins.offers(s, text) { out.push(move row) } }
     if !s.sees_all && text.len() >= 2 { out.push(file_access_row(s.lang)) }
     out
-}
-
-fn naming_rows(s: State) -> Vec<Row> {
-    let name = std.text.trim(s.text)
-    if name.len() == 0 { return [] }
-    let known = false
-    for l in s.prefs.layouts { if l.name == name { known = true } }
-    [command(s.lang, "rectangle.3.group", lang.Name { nl: "Bewaar als “$name”", en: "Save as “$name”" }, if known { s.lang.say("vervangt de vorige", "replaces the previous one") } else { "" }, .SaveLayout { name })]
-}
-
-fn clipboard_rows(s: State) -> Vec<Row> {
-    let out: Vec<Row> = []
-    for ix in s.history.search(s.text) {
-        let e = s.history.items[ix]
-        out.push(Row {
-            icon: .Symbol { name: if e.pinned { "pin.fill" } else if e.image.len() > 0 { "photo" } else { "doc.on.clipboard" } }
-            title: clipboard.preview(e.text, 200), detail: ""
-            kind: e.app.clone(), act: .Paste { ix }
-        })
-    }
-    out
-}
-
-fn shot_rows(s: State) -> Vec<Row> {
-    let text = std.text.lower(std.text.trim(s.text))
-    let out: Vec<Row> = []
-    for shot in s.shots {
-        let name = spotlight.file_name(shot.path)
-        if !std.text.lower(name).contains(text) { continue }
-        out.push(Row { icon: .File { path: shot.path.clone() }, title: name, detail: "", kind: dates.distance(shot.day, s.today, s.lang), act: .Shot { path: shot.path.clone() } })
-    }
-    if !s.sees_all && !s.search.active() { out.push(file_access_row(s.lang)) }
-    out
-}
-
-fn setting(l: lang.Lang, symbol: str, name: lang.Name, detail: str, kind: str, act: Act, side: Side) -> Row {
-    Row { icon: .Symbol { name: symbol.clone() }, title: l.say(name.nl, name.en), also: l.say(name.en, name.nl), detail: detail.clone(), kind: kind.clone(), act: act.clone(), side: side.clone() }
 }
 
 /// De instellingen, verdeeld in groepen; de eerste regel van een groep draagt het kopje.
@@ -509,35 +409,33 @@ fn settings_rows(s: State) -> Vec<Row> {
     let p = s.prefs
     let l = s.lang
     let waiting = if s.login is .Waiting { l.say("wacht op goedkeuring bij Inlogonderdelen", "waiting for approval in Login Items") } else { "" }
-    let all: Vec<(str, Row)> = [
-        (l.say("Algemeen", "General"), setting(l, "power", lang.Name { nl: "Openen bij inloggen", en: "Open at Login" }, waiting, "", .Change { pref: .Login }, .Switch { on: !(s.login is .Off) }))
-        (l.say("Algemeen", "General"), setting(l, "sparkles", lang.Name { nl: "Animaties", en: "Animations" }, "", "", .Change { pref: .Animate }, .Switch { on: p.animate }))
-        (l.say("Algemeen", "General"), setting(l, "sidebar.right", lang.Name { nl: "Voorbeeld tonen", en: "Show Preview" }, l.say("naast bestanden en klembord", "next to files and clipboard"), "", .Change { pref: .Preview }, .Switch { on: p.preview }))
-        (l.say("Klembord", "Clipboard"), setting(l, "doc.on.clipboard", lang.Name { nl: "Klembord onthouden", en: "Remember Clipboard" }, l.say("tekst en afbeeldingen", "text and images"), "", .Change { pref: .Keep }, .Switch { on: p.keep }))
-        (l.say("Klembord", "Clipboard"), setting(l, "tray.full", lang.Name { nl: "Aantal items bewaren", en: "Items to Keep" }, "", "${p.limit}", .Change { pref: .Limit }, .Text))
-        (l.say("Klembord", "Clipboard"), setting(l, "arrow.right.doc.on.clipboard", lang.Name { nl: "Direct plakken", en: "Paste Directly" }, l.say("anders alleen kopiëren", "otherwise only copy"), "", .Change { pref: .Paste }, .Switch { on: p.paste }))
-        (l.say("Vensters", "Windows"), setting(l, "squareshape.split.2x2", lang.Name { nl: "Ruimte rond vensters", en: "Space Around Windows" }, l.say("aan de rand en ertussen", "at the edges and in between"), if p.gap == 0 { l.say("Geen", "None") } else { "${p.gap} ${l.say("punten", "points")}" }, .Change { pref: .Gap }, .Text))
+    let general = l.say("Algemeen", "General")
+    let all: Vec<Row> = [
+        setting(l, general, "power", lang.Name { nl: "Openen bij inloggen", en: "Open at Login" }, waiting, "", .Change { pref: .Login }, .Switch { on: !(s.login is .Off) })
+        setting(l, general, "sparkles", lang.Name { nl: "Animaties", en: "Animations" }, "", "", .Change { pref: .Animate }, .Switch { on: p.animate })
+        setting(l, general, "sidebar.right", lang.Name { nl: "Voorbeeld tonen", en: "Show Preview" }, l.say("naast bestanden en klembord", "next to files and clipboard"), "", .Change { pref: .Preview }, .Switch { on: p.preview })
+        setting(l, general, "arrow.right.doc.on.clipboard", lang.Name { nl: "Direct plakken", en: "Paste Directly" }, l.say("anders alleen kopiëren", "otherwise only copy"), "", .Change { pref: .Paste }, .Switch { on: p.paste })
     ]
+    for id in plugins.ALL {
+        let about = plugins.info(id)
+        all.push(setting(l, "Plugins", about.symbol, about.name, l.say(about.about.nl, about.about.en), "", .Change { pref: .Plugin { id } }, .Switch { on: plugins.on(p, id) }))
+    }
+    for row in move plugins.settings(s) { all.push(move row) }
     for ix in 0..s.commands.len() {
         let c = s.commands[ix]
         let side: Side = if s.recording == .Some(ix) { .Recording }
-            else if keys.chord(p.binds, c) is .Some(k) { .Caps { caps: shown_caps(k, s.lang) } } else { .Text }
-        let group = match c.does {
-            .Window { .. } => l.say("Sneltoetsen voor vensters", "Shortcuts for Windows")
-            .Layout { .. } => l.say("Sneltoetsen voor je indelingen", "Shortcuts for Your Layouts")
-            _ => l.say("Sneltoetsen", "Shortcuts")
-        }
-        all.push((group, setting(l, c.symbol, lang.Name { nl: c.title.clone(), en: c.en.clone() }, "", l.say("Geen", "None"), .Record { ix }, side)))
+            else if keys.chord(p.binds, c) is .Some(k) { .Caps { caps: shown_caps(k, l) } } else { .Text }
+        all.push(setting(l, l.say(c.group.nl, c.group.en), c.symbol, lang.Name { nl: c.title.clone(), en: c.en.clone() }, "", l.say("Geen", "None"), .Record { ix }, side))
     }
-    all.push((l.say("Herstellen", "Reset"), setting(l, "arrow.counterclockwise", lang.Name { nl: "Alle sneltoetsen herstellen", en: "Reset All Shortcuts" }, "", l.say("Standaard", "Default"), .ResetKeys, .Text)))
+    all.push(setting(l, l.say("Herstellen", "Reset"), "arrow.counterclockwise", lang.Name { nl: "Alle sneltoetsen herstellen", en: "Reset All Shortcuts" }, "", l.say("Standaard", "Default"), .ResetKeys, .Text))
     let text = std.text.lower(std.text.trim(s.text))
     let out: Vec<Row> = []
     let last: str = ""
-    for item in all {
+    for row in all {
         // Zoeken op de naam van een groep toont de hele groep.
-        if !std.text.lower("${item.0} ${item.1.title} ${item.1.also} ${item.1.detail}").contains(text) { continue }
-        out.push(Row { head: if item.0 == last { "" } else { item.0.clone() }, ..item.1.clone() })
-        last = item.0.clone()
+        if !std.text.lower("${row.head} ${row.title} ${row.also} ${row.detail}").contains(text) { continue }
+        out.push(Row { head: if row.head == last { "" } else { row.head.clone() }, ..row.clone() })
+        last = row.head.clone()
     }
     out
 }
@@ -555,7 +453,7 @@ fn keep_prefs(mut s: State) needs { std.sys.Fs } {
     refresh(mut s)
 }
 
-fn change(mut s: State, pref: Pref) needs { mac.Objc, std.sys.Fs } {
+fn change(mut s: State, pref: Pref) needs { mac.Cf, mac.Objc, std.sys.Fs } {
     match pref {
         .Login => {
             if !mac.set_login(s.login is .Off) { s.note = s.lang.say("macOS weigerde dit. Staat Redlight in de map Apps?", "macOS refused this. Is Redlight in the Applications folder?") }
@@ -563,15 +461,24 @@ fn change(mut s: State, pref: Pref) needs { mac.Objc, std.sys.Fs } {
             refresh(mut s)
             return
         }
-        .Keep => s.prefs.keep = !s.prefs.keep
-        .Limit => s.prefs.limit = settings.next_limit(s.prefs.limit)
         .Paste => s.prefs.paste = !s.prefs.paste
         .Animate => { s.prefs.animate = !s.prefs.animate; s.motion = motion(s) }
         .Preview => s.prefs.preview = !s.prefs.preview
-        .Gap => s.prefs.gap = settings.next_gap(s.prefs.gap)
+        .Plugin { id } => {
+            let key = plugins.info(id).key
+            if plugins.on(s.prefs, id) { plugins.stop(id, mut s); s.prefs.off.push(key) } else {
+                s.prefs.off = [k.clone() for k in s.prefs.off if k != key]
+                plugins.start(id, mut s)
+            }
+            commands_changed(mut s)
+            return
+        }
     }
     keep_prefs(mut s)
 }
+
+/// Er kwam een opdracht bij of er ging er een weg.
+fn commands_changed(mut s: State) needs { std.sys.Fs } { s.keys_changed = true; keep_prefs(mut s) }
 
 /// Legt een nieuwe sneltoets vast, of zet hem uit.
 fn bind(mut s: State, ix: u64, chord: Option<keys.Chord>) needs { std.sys.Fs } {
@@ -606,6 +513,9 @@ fn hide(mut s: State) needs { mac.Cf, mac.Md } {
     if s.motion is .Instant { s.opened = spring.rest(0.0) }
     spotlight.stop(mut s.search)
 }
+
+/// Haalt het paneel meteen weg, zonder animatie.
+fn vanish(mut s: State) needs { mac.Cf, mac.Md } { hide(mut s); s.opened = spring.rest(0.0) }
 
 /// Of het paneel te zien is, ook als het nog aan het sluiten is.
 pub fn State.on_screen(s: State) -> bool { s.visible || s.opened.at > 0.0 }
@@ -649,18 +559,19 @@ fn show(mut s: State, page: Page, mut cmds: ui.Cmds<Msg>) needs { mac.Cf, mac.Md
     if page is .Settings { s.login = mac.login() }
     s.asked = false
     s.page = page
+    s.keep_split = false
     s.text = ""
     s.note = ""
     s.files.clear()
     s.selected = 0
     rewind(mut s)
     spotlight.stop(mut s.search)
-    if page is .Shots { s.search = shots.start() }
+    if page is .Plugin { id } { plugins.opened(id, mut s) }
     if !s.visible {
         // De lijst staat al klaar; alleen als er net een app bij kwam of wegging, moet het meteen.
         if s.apps.len() == 0 || spotlight.apps_stamp(s.home) != s.apps_stamp { load_apps(mut s) }
         s.sees_all = spotlight.sees_all_files(s.home)
-        let at = windows.panel_origin(WIDTH.to_f64(), HEIGHT.to_f64())
+        let at = screen.panel_origin(WIDTH.to_f64(), HEIGHT.to_f64())
         s.left = at.x.to_f32()
         s.ceiling = at.y.to_f32() + HEIGHT
         s.today = local_day(s.now)
@@ -691,11 +602,12 @@ fn show(mut s: State, page: Page, mut cmds: ui.Cmds<Msg>) needs { mac.Cf, mac.Md
 
 fn typed(mut s: State, move text: str) needs { mac.Cf, mac.Md } {
     s.text = move text
+    s.keep_split = false
     s.selected = 0
     rewind(mut s)
     s.note = ""
     s.asked = false
-    if s.page is .Shots { refresh(mut s); return }
+    if s.page is .Plugin { .. } { refresh(mut s); return }
     spotlight.stop(mut s.search)
     let asked = std.text.trim(s.text)
     if s.page is .Search && asked.len() >= 2 {
@@ -716,67 +628,19 @@ fn needs_access(l: lang.Lang) -> str {
     l.say("Zet Redlight aan bij Systeeminstellingen › Privacy en beveiliging › Toegankelijkheid", "Turn on Redlight in System Settings › Privacy & Security › Accessibility")
 }
 
-fn move_window(mut s: State, action: windows.Action) needs { mac.Cf, mac.Md, mac.Objc, mac.Ax, std.sys.Clock } {
-    // Een sneltoets werkt ook zonder paneel; vraag de voorkeur daarom hier op.
-    let glide = motion(s) is .Full
-    match windows.apply(action, s.prefs.gap.to_f64(), glide, mut s.slide, mut s.saved) {
-        .Done => hide(mut s)
-        .NoPermission => s.note = needs_access(s.lang)
-        .NoWindow => s.note = s.lang.say("Er is geen venster om te verplaatsen", "There is no window to move")
-        .Refused => s.note = s.lang.say("Deze app laat zijn venster niet verplaatsen", "This app does not let its window be moved")
-    }
-}
-
-fn copy(mut s: State, entry: clipboard.Entry) -> bool needs { mac.Cf, mac.Objc } {
-    let ok = clipboard.put(entry, data_dir(s.home))
-    // Dit was Redlight zelf; de volgende controle hoeft het niet als nieuw te zien.
-    if ok { s.seen = clipboard.change_count() } else { s.note = s.lang.say("Kopiëren is mislukt", "Copying failed") }
+/// Zet `entry` op het klembord. Meld het daarna met `plugins.copied`.
+fn copy(mut s: State, entry: board.Entry) -> bool needs { mac.Cf, mac.Objc } {
+    let ok = board.put(entry, data_dir(s.home))
+    if !ok { s.note = s.lang.say("Kopiëren is mislukt", "Copying failed") }
     ok
 }
 
-fn store(mut s: State) needs { std.sys.Fs } {
-    if !clipboard.save(s.history, data_dir(s.home)) { s.note = s.lang.say("De klembordgeschiedenis kon niet worden bewaard", "The clipboard history could not be saved") }
-    clipboard.sweep(s.history, data_dir(s.home))
-}
-
-/// Bewaart waar alle vensters nu staan.
-fn save_layout(mut s: State, name: str, mut cmds: ui.Cmds<Msg>) needs { mac.Cf, mac.Md, mac.Objc, mac.Ax, std.sys.Fs, std.sys.Clock } {
-    if !windows.permitted(true) { s.note = needs_access(s.lang); return }
-    let now = layouts.capture()
-    let n = now.len()
-    if n == 0 { s.note = s.lang.say("Er zijn geen vensters om te bewaren", "There are no windows to save"); return }
-    let known = false
-    for i in 0..s.prefs.layouts.len() {
-        if s.prefs.layouts[i].name == name { s.prefs.layouts[i].windows = now.clone(); known = true }
-    }
-    if !known {
-        if s.prefs.layouts.len() >= layouts.MAX { s.note = s.lang.say("Er passen er ${layouts.MAX}; verwijder er eerst een", "There is room for ${layouts.MAX}; delete one first"); return }
-        s.prefs.layouts.push(layouts.Layout { id: "layout-${s.now}", name: name.clone(), windows: now })
-    }
-    layouts_changed(mut s)
-    show(mut s, .Search, mut cmds)
-    s.note = s.lang.say("“$name” bewaard met $n vensters. Een sneltoets kies je bij Instellingen", "“$name” saved with $n windows. Choose a shortcut in Settings")
-}
-
-fn layouts_changed(mut s: State) needs { std.sys.Fs } {
-    s.commands = keys.all(s.prefs.layouts)
-    s.keys_changed = true
-    keep_prefs(mut s)
-}
-
-fn use_layout(mut s: State, ix: u64) needs { mac.Cf, mac.Md, mac.Objc, mac.Ax } {
-    if ix >= s.prefs.layouts.len() { return }
-    if !windows.permitted(true) { s.note = needs_access(s.lang); return }
-    if layouts.apply(s.prefs.layouts[ix]) > 0 { hide(mut s) } else { s.note = s.lang.say("Geen van deze vensters is nu open", "None of these windows is open now") }
-}
-
-/// Zet `entry` op het klembord en plakt hem in de vorige app.
-fn paste(mut s: State, move entry: clipboard.Entry, remember: bool, mut cmds: ui.Cmds<Msg>) needs { mac.Cf, mac.Md, mac.Objc, mac.Ax, std.sys.Fs } {
+/// Zet `entry` op het klembord en plakt hem in de vorige app; met `keep` mag hij in de geschiedenis.
+fn paste(mut s: State, move entry: board.Entry, keep: bool, mut cmds: ui.Cmds<Msg>) needs { mac.Cf, mac.Md, mac.Objc, mac.Ax, std.sys.Fs } {
     if !copy(mut s, entry) { return }
-    if remember && s.history.add(move entry, s.prefs.limit) { store(mut s) }
-    if !remember { clipboard.sweep(s.history, data_dir(s.home)) }
+    let _ = plugins.copied(mut s, move entry, keep)
     if !s.prefs.paste { hide(mut s); return }
-    if windows.permitted(true) {
+    if screen.permitted(true) {
         hide(mut s)
         // Geef macOS even tijd om de focus terug te geven aan de vorige app.
         cmds.after(std.time.millis(120), .PressPaste)
@@ -786,77 +650,21 @@ fn paste(mut s: State, move entry: clipboard.Entry, remember: bool, mut cmds: ui
     }
 }
 
-/// Laat macOS vragen welk deel van het scherm je wilt.
-fn capture(mut s: State, text: bool) needs { mac.Cf, mac.Md, mac.Objc, std.sys.Fs } {
-    if s.job is .Some(_) { s.note = s.lang.say("Nog bezig met de vorige schermafbeelding", "Still working on the previous screenshot"); return }
-    hide(mut s)
-    // Het paneel mag niet mee op de foto.
-    s.opened = spring.rest(0.0)
-    s.job = .Some(shots.capture(data_dir(s.home), text))
-}
-
-/// De gekozen afbeelding, of leeg.
-fn chosen_image(s: State) -> str {
-    if s.selected >= s.rows.len() { return "" }
-    match s.rows[s.selected].act {
-        .Shot { path } => path.clone()
-        .Paste { ix } => if s.history.items[ix].image.len() > 0 { clipboard.image_path(data_dir(s.home), s.history.items[ix]) } else { "" }
-        _ => ""
-    }
-}
-
-/// Gaat verder met een schermafbeelding zodra macOS klaar is.
-fn work(mut s: State, mut cmds: ui.Cmds<Msg>) needs { mac.Cf, mac.Md, mac.Objc, std.sys.Fs, std.sys.Clock } {
-    let .Some(job) = s.job else { return }
-    if !job.task.done() { return }
-    job.task.forget()
-    s.job = .None
-    let dir = data_dir(s.home)
-    match job.step {
-        .Capture => {}
-        .CaptureText => s.job = shots.after_capture(dir)
-        .Read { captured } => {
-            let text = shots.take_text(dir)
-            if text.len() == 0 {
-                if captured { show(mut s, .Search, mut cmds) }
-                s.note = s.lang.say("Geen tekst gevonden in de afbeelding", "No text found in the image")
-                return
-            }
-            let entry = clipboard.Entry { text, app: s.lang.say("Schermafbeelding", "Screenshot") }
-            if !copy(mut s, entry) { return }
-            let kept = s.prefs.keep && s.history.add(move entry, s.prefs.limit)
-            if kept { store(mut s) }
-            // Laat na een opname zien wat er gelezen is.
-            if captured { show(mut s, if kept { .Clipboard } else { .Search }, mut cmds) } else { refresh(mut s) }
-            s.note = s.lang.say("Tekst gekopieerd", "Text copied")
-        }
-    }
-}
-
-fn run(mut s: State, act: Act, mut cmds: ui.Cmds<Msg>) needs { mac.Cf, mac.Md, mac.Objc, mac.Ax, std.sys.Fs, std.sys.Clock } {
+fn run(mut s: State, act: Act, mut cmds: ui.Cmds<Msg>) needs { mac.Cf, mac.Md, mac.Objc, mac.Ax, mac.Libc, std.sys.Fs, std.sys.Clock } {
     match act {
-        .Copy { text } => { if text.len() > 0 && copy(mut s, clipboard.Entry { text: text.clone(), app: "Redlight" }) { hide(mut s) } }
-        .NameLayout => show(mut s, .NameLayout, mut cmds)
-        .SaveLayout { name } => save_layout(mut s, name, mut cmds)
-        .Layout { ix } => use_layout(mut s, ix)
+        .Copy { text } => {
+            if text.len() == 0 { return }
+            let entry = board.Entry { text: text.clone(), app: "Redlight" }
+            if !copy(mut s, entry) { return }
+            let _ = plugins.copied(mut s, move entry, false)
+            hide(mut s)
+        }
         .Open { path } => {
             if spotlight.open(path) { hide(mut s) } else { s.note = s.lang.say("Openen is mislukt: ${spotlight.file_name(path)}", "Opening failed: ${spotlight.file_name(path)}") }
         }
         .Link { url } => { if spotlight.open_link(url) { hide(mut s) } else { s.note = s.lang.say("Systeeminstellingen openen is mislukt", "Opening System Settings failed") } }
-        .Paste { ix } => {
-            if ix >= s.history.items.len() { return }
-            let entry = s.history.items[ix].clone()
-            paste(mut s, move entry, true, mut cmds)
-        }
-        .Shot { path } => {
-            let .Some(entry) = clipboard.from_file(path, data_dir(s.home), s.lang) else { s.note = s.lang.say("Deze afbeelding is niet te lezen", "This image cannot be read"); return }
-            paste(mut s, move entry, s.prefs.keep, mut cmds)
-        }
-        .ShowShots => show(mut s, .Shots, mut cmds)
-        .Capture { text } => capture(mut s, text)
-        .Window { action } => move_window(mut s, action)
-        .ShowClipboard => show(mut s, .Clipboard, mut cmds)
-        .ShowSettings => show(mut s, .Settings, mut cmds)
+        .Toggle { page } => { if s.visible && s.page == page { hide(mut s) } else { show(mut s, page, mut cmds) } }
+        .Plugin { act: a } => plugins.run(mut s, a, mut cmds)
         .Change { pref } => change(mut s, pref)
         .Record { ix } => {
             s.recording = .Some(ix)
@@ -877,16 +685,15 @@ fn run(mut s: State, act: Act, mut cmds: ui.Cmds<Msg>) needs { mac.Cf, mac.Md, m
             s.note = s.lang.say("Alle sneltoetsen staan weer op de standaard", "All shortcuts are back to default")
             keep_prefs(mut s)
         }
-        .ClearClipboard => {
-            s.history.clear()
-            store(mut s)
-            if s.note.len() == 0 { s.note = s.lang.say("Klembordgeschiedenis gewist", "Clipboard history cleared") }
+        .Quit => {
+            for id in plugins.ALL { plugins.stop(id, mut s) }
+            cmds.quit()
         }
-        .Quit => cmds.quit()
     }
 }
 
-fn activate(mut s: State, mut cmds: ui.Cmds<Msg>) needs { mac.Cf, mac.Md, mac.Objc, mac.Ax, std.sys.Fs, std.sys.Clock } {
+fn activate(mut s: State, mut cmds: ui.Cmds<Msg>) needs { mac.Cf, mac.Md, mac.Objc, mac.Ax, mac.Libc, std.sys.Fs, std.sys.Clock } {
+    if s.page is .Plugin { id } && plugins.enter(id, mut s, mut cmds) { return }
     if s.selected >= s.rows.len() { return }
     let act = s.rows[s.selected].act.clone()
     if s.page is .Settings {
@@ -905,28 +712,53 @@ fn activate(mut s: State, mut cmds: ui.Cmds<Msg>) needs { mac.Cf, mac.Md, mac.Ob
     run(mut s, act, mut cmds)
 }
 
-/// Het bestand waarvan het voorbeeld in beeld hoort, of leeg.
-fn look_at(s: State) -> str {
-    if !s.split() { return "" }
+/// Wat er bij de gekozen regel te laten zien is.
+fn peek(s: State) -> Option<Peek> {
+    if s.selected >= s.rows.len() { return .None }
     match s.rows[s.selected].act {
-        .Open { path } => path.clone()
-        _ => chosen_image(s)
+        .Open { path } => .Some(Peek { path: path.clone(), opens: !path.ends_with(".app") })
+        .Plugin { act } => plugins.peek(s, act)
+        _ => .None
     }
 }
 
 /// Of er een voorbeeld naast de lijst staat.
 pub fn State.split(s: State) -> bool {
     if !s.prefs.preview || s.selected >= s.rows.len() { return false }
-    match s.rows[s.selected].act {
-        .Open { path } => !path.ends_with(".app")
-        .Paste { ix } => ix < s.history.items.len()
-        .Shot { .. } => true
-        _ => false
+    if s.keep_split && s.selected >= s.pinned() { return true }
+    if s.peek is .Some(p) { p.opens } else { false }
+}
+
+/// De knoppen onderin, de hoofdactie als laatste. Hun toetsen werken ook als er geen knop staat.
+pub fn actions(s: State) -> Vec<Action> {
+    if s.recording is .Some(_) { return [] }
+    let l = s.lang
+    let act: Option<Act> = if s.selected < s.rows.len() { .Some(s.rows[s.selected].act.clone()) } else { .None }
+    let all: Vec<Action> = match act {
+        .Some(.Open { path }) => [reveal_action(l, path), enter_action(l.say("Openen", "Open"))]
+        .Some(.Copy { .. }) => [enter_action(l.say("Kopieer antwoord", "Copy Answer"))]
+        .Some(.Record { ix }) => [
+            Action { title: l.say("Uitzetten", "Turn Off"), caps: ["⌘", "⌫"], key: .Backspace, mods: ui.Mods { cmd: true }, msg: .Unbind { ix } }
+            enter_action(l.say("Opnemen", "Record"))
+        ]
+        .Some(.ResetKeys) => [enter_action(l.say("Herstellen", "Reset"))]
+        _ => []
     }
+    for a in move plugins.actions(s, act) { all.push(move a) }
+    let out: Vec<Action> = []
+    let main: Option<Action> = .None
+    for a in move all { if a.strong { main = .Some(move a) } else { out.push(move a) } }
+    if main is .None && act is .Some(_) { main = .Some(enter_action(if s.page is .Settings { l.say("Wijzigen", "Change") } else { l.say("Uitvoeren", "Run") })) }
+    if std.mem.take(mut main) is .Some(a) { out.push(move a) }
+    out
 }
 
 /// De hoogte die bij de regels van nu past.
 pub fn fitting(s: State) -> f32 {
+    if s.paper is .Some(p) {
+        let h = CHROME + 10.0 + (if p.hint.len() > 0 { 38.0 } else { paper.HEAD + p.content() })
+        return if h > HEIGHT { HEIGHT } else { h }
+    }
     if s.split() { return HEIGHT }
     let loose = s.rows.len() - s.pinned()
     let shown = if s.content() > s.frame() { s.frame() } else { s.content() }
@@ -935,10 +767,15 @@ pub fn fitting(s: State) -> f32 {
     if h > HEIGHT { HEIGHT } else { h }
 }
 
-/// Brengt voorbeeld, koersen en hoogte in lijn met de nieuwe toestand.
-fn settle(mut s: State) needs { mac.Cf, mac.Objc } {
-    s.look.point(if s.on_screen() { look_at(s) } else { "" })
-    if s.answer is .Some(a) && a.money { s.fetch.want(data_dir(s.home), s.now) }
+/// Brengt voorbeeld, plugins en hoogte in lijn met de nieuwe toestand.
+fn settle(mut s: State) needs { mac.Cf, mac.Objc, mac.Libc, std.sys.Fs } {
+    s.peek = peek(s)
+    // Staat het voorbeeld er eenmaal, dan blijft het ook bij apps en opdrachten staan tot je verder typt.
+    let split = s.split()
+    if split { s.keep_split = true }
+    let path = if split && s.on_screen() && s.peek is .Some(p) { p.path.clone() } else { "" }
+    s.look.point(path, s.today, s.lang)
+    plugins.settle(mut s)
     let want = fitting(s)
     // Krimp niet zolang er nog gezocht wordt; de lijst wordt zo weer langer.
     if !(s.search.active() && want < s.height.at) { s.height.to = want }
@@ -948,7 +785,7 @@ fn settle(mut s: State) needs { mac.Cf, mac.Objc } {
 /// Of `msg` van een klik of toets in het paneel zelf komt.
 fn for_panel(msg: Msg) -> bool {
     match msg {
-        .Pick { .. } | .Activate | .Escape | .Reveal | .Delete | .Pin | .ReadText => true
+        .Pick { .. } | .Activate | .Escape | .Run { .. } | .Reveal { .. } | .Unbind { .. } => true
         _ => false
     }
 }
@@ -963,14 +800,13 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { mac.C
 
 fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { mac.Cf, mac.Cg, mac.Md, mac.Objc, mac.Ax, mac.Keys, mac.Libc, std.sys.Fs, std.sys.Clock } {
     match msg {
-        .Toggle { page } => {
-            if s.visible && s.page == page { hide(mut s) } else { show(mut s, page, mut cmds) }
-        }
+        .Shortcut { act } | .Run { act } => run(mut s, act, mut cmds)
         .Focused { on } => {
             if on { s.had_focus = true } else if s.visible && s.had_focus { hide(mut s) }
         }
         .Typed { text } => typed(mut s, move text)
         .Move { by } => {
+            if s.paper is .Some(_) { s.scroll_to += by.to_f32() * 3.0 * paper.LINE; limit(mut s); return }
             let n = s.rows.len().to_i64()
             if n > 0 { s.selected = ((s.selected.to_i64() + by + n) % n).to_u64() }
             s.asked = false
@@ -978,76 +814,23 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { mac.Cf, m
             follow(mut s)
         }
         .Wheel { dy, precise } => wheel(mut s, dy, precise)
-        .Slide => windows.step(mut s.slide, mut s.saved)
         .Glide => {
             let left = s.scroll_to - s.scroll
             s.scroll = if std.f32.abs(left) < 0.5 { s.scroll_to } else { s.scroll + left * 0.28 }
         }
-        .Capture { text } => capture(mut s, text)
-        .ReadText => {
-            let path = chosen_image(s)
-            if path.len() == 0 || s.job is .Some(_) { return }
-            s.note = s.lang.say("Tekst lezen…", "Reading text…")
-            s.job = .Some(shots.read_text(path, data_dir(s.home), false))
-        }
         .Pick { ix } => { s.selected = ix; activate(mut s, mut cmds) }
         .Activate => activate(mut s, mut cmds)
-        .Reveal => {
-            if s.selected >= s.rows.len() { return }
-            let shown = match s.rows[s.selected].act { .Open { path } => path.clone(), .Shot { path } => path.clone(), _ => return }
-            spotlight.reveal(shown)
-            hide(mut s)
-        }
-        .Layout { ix } => use_layout(mut s, ix)
-        .Tick => {
-            work(mut s, mut cmds)
-            if s.look.due { s.look.load(data_dir(s.home), s.today, s.lang) } else { s.look.poll(data_dir(s.home)) }
-            if s.fetch.poll(data_dir(s.home)) {
-                s.note = if s.fetch.failed { s.lang.say("Koersen ophalen is mislukt. Ben je online?", "Fetching rates failed. Are you online?") } else { "" }
-                refresh(mut s)
-            }
-        }
+        .Reveal { path } => { spotlight.reveal(path); hide(mut s) }
+        .Tick => { if s.look.due { s.look.load(data_dir(s.home)) } else { s.look.poll(data_dir(s.home)) } }
+        .Beat { id } => plugins.beat(id, mut s, mut cmds)
         .Grow => move_panel(mut s)
-        .Uploaded { image } => s.look.image = image
-        .Pin => {
-            if s.selected < s.rows.len() && s.rows[s.selected].act is .Paste { ix } {
-                s.history.items[ix].pinned = !s.history.items[ix].pinned
-                store(mut s)
-                refresh(mut s)
-                // Het item verhuist; de keuze gaat mee.
-                for i in 0..s.rows.len() { if s.rows[i].act is .Paste { ix: at } && at == ix { s.selected = i } }
-                s.scrolled = false
-                follow(mut s)
-            }
-        }
-        .Delete => {
-            if s.selected < s.rows.len() && s.rows[s.selected].act is .Layout { ix } {
-                let name = s.prefs.layouts[ix].name.clone()
-                if !s.asked { s.asked = true; s.note = s.lang.say("Druk nog een keer op ⌘⌫ om “$name” te verwijderen", "Press ⌘⌫ again to delete “$name”"); return }
-                s.asked = false
-                let gone = s.prefs.layouts[ix].id.clone()
-                let others: Vec<layouts.Layout> = []
-                for l in s.prefs.layouts { if l.id != gone { others.push(l.clone()) } }
-                s.prefs.layouts = move others
-                let kept: Vec<keys.Bind> = []
-                for b in s.prefs.binds { if b.id != gone { kept.push(b.clone()) } }
-                s.prefs.binds = move kept
-                s.note = s.lang.say("“$name” is verwijderd", "“$name” was deleted")
-                layouts_changed(mut s)
-                return
-            }
-            if s.selected < s.rows.len() && s.rows[s.selected].act is .Paste { ix } {
-                let others: Vec<clipboard.Entry> = []
-                for i in 0..s.history.items.len() { if i != ix { others.push(s.history.items[i].clone()) } }
-                s.history.items = move others
-                store(mut s)
-                refresh(mut s)
-            }
-            if s.recording is .None && s.selected < s.rows.len() && s.rows[s.selected].act is .Record { ix } { bind(mut s, ix, .None) }
-        }
+        .Uploaded { image, w, h } => s.look.uploaded(image, w, h)
+        .Unbind { ix } => bind(mut s, ix, .None)
         .Escape => {
             if s.recording is .Some(_) { s.note = ""; stop_recording(mut s, mut cmds); refresh(mut s); return }
-            if s.text.len() > 0 { typed(mut s, "") } else if s.page is .Settings || s.page is .NameLayout || s.page is .Shots { show(mut s, .Search, mut cmds) } else { hide(mut s) }
+            if s.page is .Plugin { id } && plugins.escape(id, mut s) { return }
+            let back = match s.page { .Search => false, .Settings => true, .Plugin { id } => plugins.face(id, s).back }
+            if s.text.len() > 0 { typed(mut s, "") } else if back { show(mut s, .Search, mut cmds) } else { hide(mut s) }
         }
         .Pressed { key, mods } => {
             let .Some(ix) = s.recording else { return }
@@ -1063,21 +846,19 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { mac.Cf, m
             for k in keys { if list.len() > 0 { list.push(", ") }; list.push(k) }
             s.note = s.lang.say("Al in gebruik door macOS of een andere app: $list", "Already in use by macOS or another app: ${std.text.replace(list, "Spatie", "Space")}")
         }
-        .Window { action } => move_window(mut s, action)
         .PollSearch => {
             if s.search.active() && s.search.done() {
-                if s.page is .Shots { s.shots = shots.collect(s.search) } else { s.files = spotlight.collect(s.search, std.text.trim(s.text)) }
+                if s.page is .Plugin { id } { plugins.found(id, mut s) } else { s.files = spotlight.collect(s.search, std.text.trim(s.text)) }
                 spotlight.stop(mut s.search)
                 refresh(mut s)
             }
         }
-        .PressPaste => clipboard.press_paste()
-        .Quit => cmds.quit()
+        .PressPaste => board.press_paste()
     }
 }
 
-/// Kijkt of er iets nieuws op het klembord staat. Waar als het paneel daardoor opnieuw getekend moet worden.
-pub fn watch(mut s: State) -> bool needs { mac.Cf, mac.Objc, std.sys.Fs } {
+/// Loopt een paar keer per seconde, ook als het paneel dicht is. Waar als het opnieuw getekend moet worden.
+pub fn watch(mut s: State) -> bool needs { mac.Cf, mac.Objc, mac.Libc, std.sys.Fs } {
     let draw = false
     // Eén keer tekenen haalt meteen de pictogrammen van nieuwe apps op.
     if s.apps_due && !s.on_screen() {
@@ -1085,15 +866,7 @@ pub fn watch(mut s: State) -> bool needs { mac.Cf, mac.Objc, std.sys.Fs } {
         if spotlight.apps_stamp(s.home) != s.apps_stamp { load_apps(mut s) }
         draw = true
     }
-    let n = clipboard.change_count()
-    if n == s.seen { return draw }
-    s.seen = n
-    if s.prefs.keep && clipboard.read(data_dir(s.home), s.lang) is .Some(entry) && s.history.add(entry.clone(), s.prefs.limit) {
-        store(mut s)
-        if s.visible && s.page is .Clipboard { refresh(mut s) }
-        draw = draw || s.visible
-    }
-    draw
+    plugins.watch(mut s) || draw
 }
 
 /// Schuift de lijst: een trackpad volgt je vingers, een muiswiel glijdt naar de nieuwe plek.

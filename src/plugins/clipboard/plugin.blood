@@ -1,0 +1,147 @@
+/// De klembordgeschiedenis als plugin: een pagina, opdrachten en instellingen.
+namespace redlight.clipboard
+
+pub struct Data {
+    pub history: History = History {}
+    /// De teller van macOS bij de vorige controle.
+    pub seen: i64 = -1
+}
+
+@derive(Copy, Eq)
+pub enum Act {
+    Paste { ix: u64 }
+    /// Zet een item vast of los.
+    Pin { ix: u64 }
+    Delete { ix: u64 }
+    Clear
+    Keep
+    Limit
+}
+
+fn act(a: Act) -> redlight.Act { .Plugin { act: .Clipboard { act: a } } }
+
+pub fn info() -> redlight.plugins.Info {
+    redlight.plugins.Info {
+        key: "clipboard", symbol: "doc.on.clipboard", name: redlight.lang.Name { nl: "Klembordgeschiedenis", en: "Clipboard History" }
+        about: redlight.lang.Name { nl: "wat je eerder kopieerde", en: "what you copied earlier" }
+    }
+}
+
+pub fn commands() -> Vec<redlight.keys.Command> {
+    [redlight.keys.Command { id: "clipboard", title: "Klembordgeschiedenis", en: "Clipboard History", symbol: "doc.on.clipboard", act: .Toggle { page: .Plugin { id: .Clipboard } }, code: 9, name: "V" }]
+}
+
+pub fn clear_row(l: redlight.lang.Lang) -> redlight.Row {
+    redlight.command(l, "trash", redlight.lang.Name { nl: "Klembordgeschiedenis wissen", en: "Clear Clipboard History" }, l.say("vastgezette items blijven", "pinned items stay"), act(.Clear))
+}
+
+pub fn settings(s: redlight.State) -> Vec<redlight.Row> {
+    let l = s.lang
+    let group = l.say("Klembord", "Clipboard")
+    [
+        redlight.setting(l, group, "doc.on.clipboard", redlight.lang.Name { nl: "Klembord onthouden", en: "Remember Clipboard" }, l.say("tekst en afbeeldingen", "text and images"), "", act(.Keep), .Switch { on: s.prefs.keep })
+        redlight.setting(l, group, "tray.full", redlight.lang.Name { nl: "Aantal items bewaren", en: "Items to Keep" }, "", "${s.prefs.limit}", act(.Limit), .Text)
+    ]
+}
+
+pub fn rows(s: redlight.State) -> Vec<redlight.Row> {
+    let out: Vec<redlight.Row> = []
+    let h = s.plugins.clipboard.history
+    for ix in h.search(s.text) {
+        let e = h.items[ix]
+        out.push(redlight.Row {
+            icon: .Symbol { name: if e.pinned { "pin.fill" } else if e.image.len() > 0 { "photo" } else { "doc.on.clipboard" } }
+            title: redlight.board.preview(e.text, 200), detail: "", kind: e.app.clone(), act: act(.Paste { ix }), key: "clip ${e.text}${e.image}"
+        })
+    }
+    out
+}
+
+pub fn face(s: redlight.State) -> redlight.Face {
+    redlight.Face {
+        symbol: "doc.on.clipboard", hint: s.lang.say("Zoek in de klembordgeschiedenis…", "Search clipboard history…"), back: false
+        empty: if s.text.len() > 0 { s.lang.say("Niets gevonden", "Nothing found") } else { s.lang.say("Nog niets gekopieerd", "Nothing copied yet") }
+    }
+}
+
+pub fn peek(s: redlight.State, a: Act) -> Option<redlight.Peek> {
+    let .Paste { ix } = a else { return .None }
+    let items = s.plugins.clipboard.history.items
+    if ix >= items.len() { return .None }
+    let e = items[ix]
+    let facts: Vec<(str, str)> = [(s.lang.say("Uit", "From"), if e.app.len() > 0 { e.app.clone() } else { s.lang.say("Onbekend", "Unknown") })]
+    if e.image.len() > 0 { return .Some(redlight.Peek { path: redlight.board.image_path(redlight.data_dir(s.home), e), facts }) }
+    facts.push((s.lang.say("Tekens", "Characters"), "${redlight.board.length(e.text)}"))
+    .Some(redlight.Peek { text: redlight.board.excerpt(e.text, 900), facts })
+}
+
+pub fn actions(s: redlight.State, chosen: Option<redlight.Act>) -> Vec<redlight.Action> {
+    let .Some(.Plugin { act: .Clipboard { act: .Paste { ix } } }) = chosen else { return [] }
+    if ix >= s.plugins.clipboard.history.items.len() { return [] }
+    let cmd = ui.Mods { cmd: true }
+    [
+        redlight.Action { title: if s.plugins.clipboard.history.items[ix].pinned { s.lang.say("Losmaken", "Unpin") } else { s.lang.say("Vastzetten", "Pin") }, caps: ["⌘", "P"], key: .Char { ch: 'p' }, mods: cmd, msg: .Run { act: act(.Pin { ix }) } }
+        redlight.Action { title: s.lang.say("Verwijderen", "Delete"), caps: ["⌘", "⌫"], key: .Backspace, mods: cmd, msg: .Run { act: act(.Delete { ix }) } }
+        redlight.enter_action(s.lang.say("Plakken", "Paste"))
+    ]
+}
+
+fn store(mut s: redlight.State) needs { std.sys.Fs } {
+    let dir = redlight.data_dir(s.home)
+    if !save(s.plugins.clipboard.history, dir) { s.note = s.lang.say("De klembordgeschiedenis kon niet worden bewaard", "The clipboard history could not be saved") }
+    sweep(s.plugins.clipboard.history, dir)
+}
+
+pub fn run(mut s: redlight.State, a: Act, mut cmds: ui.Cmds<redlight.Msg>) needs { redlight.mac.Cf, redlight.mac.Md, redlight.mac.Objc, redlight.mac.Ax, redlight.mac.Libc, std.sys.Fs } {
+    match a {
+        .Paste { ix } => {
+            if ix >= s.plugins.clipboard.history.items.len() { return }
+            let entry = s.plugins.clipboard.history.items[ix].clone()
+            redlight.paste(mut s, move entry, true, mut cmds)
+        }
+        .Pin { ix } => {
+            if ix >= s.plugins.clipboard.history.items.len() { return }
+            s.plugins.clipboard.history.items[ix].pinned = !s.plugins.clipboard.history.items[ix].pinned
+            store(mut s)
+            redlight.refresh(mut s)
+            // Het item verhuist; de keuze gaat mee.
+            redlight.choose(mut s, act(.Paste { ix }))
+        }
+        .Delete { ix } => {
+            let others: Vec<redlight.board.Entry> = []
+            for i in 0..s.plugins.clipboard.history.items.len() { if i != ix { others.push(s.plugins.clipboard.history.items[i].clone()) } }
+            s.plugins.clipboard.history.items = move others
+            store(mut s)
+            redlight.refresh(mut s)
+        }
+        .Clear => {
+            s.plugins.clipboard.history.clear()
+            store(mut s)
+            if s.note.len() == 0 { s.note = s.lang.say("Klembordgeschiedenis gewist", "Clipboard history cleared") }
+        }
+        .Keep => { s.prefs.keep = !s.prefs.keep; redlight.keep_prefs(mut s) }
+        .Limit => { s.prefs.limit = redlight.settings.next_limit(s.prefs.limit); redlight.keep_prefs(mut s) }
+    }
+}
+
+/// Redlight zette dit zelf op het klembord. Waar als het in de geschiedenis kwam.
+pub fn copied(mut s: redlight.State, move entry: redlight.board.Entry, keep: bool) -> bool needs { redlight.mac.Cf, redlight.mac.Objc, std.sys.Fs } {
+    // De volgende controle hoeft het niet als nieuw te zien.
+    s.plugins.clipboard.seen = redlight.board.change_count()
+    if keep && s.plugins.clipboard.history.add(move entry, s.prefs.limit) { store(mut s); return true }
+    if !keep { sweep(s.plugins.clipboard.history, redlight.data_dir(s.home)) }
+    false
+}
+
+/// Kijkt of er iets nieuws op het klembord staat.
+pub fn watch(mut s: redlight.State) -> bool needs { redlight.mac.Cf, redlight.mac.Objc, redlight.mac.Libc, std.sys.Fs } {
+    let n = redlight.board.change_count()
+    if n == s.plugins.clipboard.seen { return false }
+    s.plugins.clipboard.seen = n
+    if !s.prefs.keep { return false }
+    let .Some(entry) = redlight.board.read(redlight.data_dir(s.home), s.lang) else { return false }
+    if !s.plugins.clipboard.history.add(move entry, s.prefs.limit) { return false }
+    store(mut s)
+    if s.visible && s.page == (.Plugin { id: .Clipboard }) { redlight.refresh(mut s) }
+    s.visible
+}

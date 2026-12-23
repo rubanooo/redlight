@@ -2,7 +2,8 @@ namespace redlight.settings
 
 test "bewaart en leest alles terug" {
     let s = Settings { keep: false, limit: 50, animate: false, gap: 8 }
-    let _ = redlight.keys.assign(mut s.binds, redlight.keys.all([]), 3, redlight.keys.COMMANDS[1].preset())
+    let list = redlight.shortcuts(redlight.State {})
+    let _ = redlight.keys.assign(mut s.binds, list, 3, list[1].preset())
     s.layouts.push(redlight.layouts.Layout { id: "a", name: "Werk", windows: [redlight.layouts.Placed { app: "x", title: "é", x: 1.5, y: -3.0, w: 10.0, h: 20.0 }] })
     assert parse(std.json.encode(s)) == s
 }

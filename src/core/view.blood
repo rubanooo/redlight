@@ -71,12 +71,9 @@ fn draw_icon(mut v: ui.View<Msg>, icon: Icon, on: bool) {
 }
 
 /// Een vaste naam per regel, zodat een regel die blijft staan naar zijn nieuwe plek schuift.
-fn row_key(s: State, row: Row) -> str {
-    match row.act {
-        .Open { path } => "open $path"
-        .Paste { ix } => "clip ${s.history.items[ix].text}"
-        _ => "do ${row.title}"
-    }
+fn row_key(row: Row) -> str {
+    if row.key.len() > 0 { return row.key.clone() }
+    if row.act is .Open { path } { "open $path" } else { "do ${row.title}" }
 }
 
 fn list_width(s: State) -> f32 { let w = s.place().2; if s.split() { w - PREVIEW_WIDTH } else { w } }
@@ -98,7 +95,7 @@ fn draw_row(mut v: ui.View<Msg>, s: State, ix: u64) {
     let room = list_width(s) - 2.0 * LIST_PAD - 20.0 - ICON - 56.0 - side
     let title = fit(mut v, row.title, title_font, if row.detail.len() > 0 { room * 0.62 } else { room })
     let detail = fit(mut v, row.detail, small, room - v.measure_text(title, title_font), true)
-    v.row(row_key(s, row), ui.Box { h: .Fixed(ROW_HEIGHT), gap: 12.0, align: .Center, style }) { mut v =>
+    v.row(row_key(row), ui.Box { h: .Fixed(ROW_HEIGHT), gap: 12.0, align: .Center, style }) { mut v =>
         draw_icon(mut v, row.icon, on)
         v.text("title", title, title_style)
         v.text("detail", detail, small_style)
@@ -152,16 +149,13 @@ fn draw_recorder(mut v: ui.View<Msg>, title: str) {
 fn draw_bar(mut v: ui.View<Msg>, s: State) {
     let t = ui.Theme.dark()
     let font = ui.Font.sized(21.0, ui.FACE_REGULAR)
-    let hint = match s.page {
-        .Search => s.lang.say("Zoek apps en bestanden, of reken iets uit…", "Search apps and files, or calculate…")
-        .Clipboard => s.lang.say("Zoek in de klembordgeschiedenis…", "Search clipboard history…")
-        .Shots => s.lang.say("Zoek in je schermafbeeldingen…", "Search your screenshots…")
-        .Settings => s.lang.say("Zoek in de instellingen…", "Search settings…")
-        .NameLayout => s.lang.say("Naam voor deze vensterindeling…", "Name for this window layout…")
+    let face = match s.page {
+        .Search => Face { symbol: "magnifyingglass", hint: s.lang.say("Zoek apps en bestanden, of reken iets uit…", "Search apps and files, or calculate…") }
+        .Settings => Face { symbol: "gearshape", hint: s.lang.say("Zoek in de instellingen…", "Search settings…") }
+        .Plugin { id } => plugins.face(id, s)
     }
-    let symbol = match s.page { .Search => "magnifyingglass", .Clipboard => "doc.on.clipboard", .Shots => "photo.on.rectangle", .Settings => "gearshape", .NameLayout => "rectangle.3.group" }
     v.row("bar", ui.Box { h: .Fixed(BAR_HEIGHT), gap: 12.0, align: .Center, style: v.style(ui.Style { pad: sides(20.0) }) }) { mut v =>
-        v.system_symbol_styled(symbol, symbol, 30.0, 18.0, 0, .Color { color: muted() }, v.style(arriving(ui.Style {}, 0.0)))
+        v.system_symbol_styled(face.symbol, face.symbol, 30.0, 18.0, 0, .Color { color: muted() }, v.style(arriving(ui.Style {}, 0.0)))
         if s.recording is .Some(ix) { draw_recorder(mut v, s.lang.say("Nieuwe sneltoets voor ${s.commands[ix].title}", "New shortcut for ${s.commands[ix].en}")); return }
         v.stack("input", ui.Box { h: .Fixed(34.0), align: .Center }) { mut v =>
             let clear = ui.Color.clear()
@@ -171,7 +165,7 @@ fn draw_bar(mut v: ui.View<Msg>, s: State) {
                 bg: .Some(clear), hover_bg: .Some(clear), pressed_bg: .Some(clear)
                 border: .Some(clear), hover_border: .Some(clear), pressed_border: .Some(clear), caret_ink: .Some(t.accent)
             })
-            v.field("query", hint, s.text, ui.FieldSpec { h: .Fixed(34.0), font: .Some(font), style: plain }) { move text => .Typed { text } }
+            v.field("query", face.hint, s.text, ui.FieldSpec { h: .Fixed(34.0), font: .Some(font), style: plain }) { move text => .Typed { text } }
         }
     }
 }
@@ -216,7 +210,7 @@ fn big_font(mut v: ui.View<Msg>, text: str, width: f32) -> ui.Font {
 }
 
 /// De som links, de uitkomst rechts, met een pijl ertussen.
-fn draw_card(mut v: ui.View<Msg>, s: State, a: answers.Card) {
+fn draw_card(mut v: ui.View<Msg>, s: State, a: Card) {
     let half: f32 = (list_width(s) - 2.0 * LIST_PAD) / 2.0 - 20.0
     let room = half - 32.0
     let column = ui.Box { w: .Fixed(half), h: .Fill, gap: 14.0, align: .Center, justify: .Center }
@@ -280,7 +274,7 @@ fn draw_pill(mut v: ui.View<Msg>, s: State) {
 fn draw_list(mut v: ui.View<Msg>, s: State) {
     let pad = v.style(ui.Style { pad: ui.Insets { left: LIST_PAD, right: LIST_PAD, top: 0.0, bottom: 0.0 }, clip_children: true })
     v.stack("list", ui.Box { w: .Fixed(list_width(s)), h: .Fill, style: pad }) { mut v =>
-        if s.answer is .Some(_) {
+        if s.card is .Some(_) {
             v.col("card back", ui.Box { h: .Fill }) { mut v =>
                 v.spacer("push", .Fill, .Fixed(LABEL_HEIGHT))
                 v.rect("back", ui.Box { h: .Fixed(CARD_HEIGHT), style: v.style(arriving(surface(CARD_RADIUS, 0.003), 8.0)) })
@@ -306,16 +300,14 @@ fn draw_rows(mut v: ui.View<Msg>, s: State) {
     if s.rows.len() == 0 {
         let text = match s.page {
             .Search => if s.search.active() { s.lang.say("Zoeken…", "Searching…") } else { s.lang.say("Niets gevonden", "Nothing found") }
-            .Shots => if s.search.active() { s.lang.say("Zoeken…", "Searching…") } else { s.lang.say("Geen schermafbeeldingen gevonden", "No screenshots found") }
             .Settings => s.lang.say("Niets gevonden", "Nothing found")
-            .NameLayout => s.lang.say("Typ een naam, bijvoorbeeld Werk", "Type a name, for example Work")
-            .Clipboard => if s.text.len() > 0 { s.lang.say("Niets gevonden", "Nothing found") } else { s.lang.say("Nog niets gekopieerd", "Nothing copied yet") }
+            .Plugin { id } => plugins.face(id, s).empty
         }
         let style = v.style(arriving(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(muted()), pad: ui.Insets.all(14.0) }, 6.0))
         v.text(text, text, style)
     }
     let first = s.pinned()
-    if s.answer is .Some(a) {
+    if s.card is .Some(a) {
         draw_label(mut v, a.heading)
         draw_card(mut v, s, a)
         listen(mut v, 0)
@@ -353,30 +345,39 @@ fn draw_rows(mut v: ui.View<Msg>, s: State) {
 
 /// Het voorbeeld rechts: plaatje, tekst of groot pictogram, met de feiten eronder.
 fn draw_preview(mut v: ui.View<Msg>, s: State) {
-    let entry: Option<clipboard.Entry> = if s.rows[s.selected].act is .Paste { ix } { .Some(s.history.items[ix].clone()) } else { .None }
+    let peek = s.peek.clone() ?? Peek {}
+    let own = peek.facts.len() > 0
     let outer = v.style(arriving(ui.Style { pad: ui.Insets { left: 0.0, right: LIST_PAD, top: 0.0, bottom: 0.0 } }, 0.0))
     v.col("preview", ui.Box { w: .Fixed(PREVIEW_WIDTH), h: .Fill, style: outer }) { mut v =>
         v.col("card", ui.Box { h: .Fill, gap: 8.0, style: v.style(ui.Style { pad: ui.Insets.all(14.0), clip_children: true, ..surface(CARD_RADIUS, 0.005) }) }) { mut v =>
             let room: f32 = PREVIEW_WIDTH - LIST_PAD - 28.0
             v.col("content", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-                if entry is .Some(e) && e.image.len() == 0 {
+                if peek.text.len() > 0 {
                     let style = v.style(arriving(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink()) }, 0.0))
-                    v.text_box("text ${s.selected}", clipboard.excerpt(e.text, 900), .Fill, .Fill, style)
-                } else if s.look.w > 0.0 && s.look.fresh is .None && !s.look.image.is_none() {
+                    v.text_box("text ${s.selected}", peek.text, .Fill, .Fill, style)
+                } else if s.look.w > 0.0 && !s.look.image.is_none() {
                     let scale = smallest(room / s.look.w, 210.0 / s.look.h, 1.0)
                     let size = ui.Size { w: s.look.w * scale, h: s.look.h * scale }
                     // De lijst knipt de hoeken rond; het plaatje zelf kan dat niet.
-                    let frame = v.style(arriving(ui.Style { radius: 12.0, corners: .Squircle, clip_children: true }, 6.0))
-                    v.stack("image ${s.look.path}", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: frame }) { mut v => v.image("image", size, s.look.image) }
+                    let frame = v.style(ui.Style { radius: 12.0, corners: .Squircle, clip_children: true })
+                    v.stack("image", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: frame }) { mut v => v.image("image", size, s.look.image) }
                 } else if s.look.path.len() > 0 {
                     v.icon("big", s.look.path, ui.Size { w: BIG_ICON, h: BIG_ICON }, ui.IconSpec { kind: .File, tint: .Native {} })
+                } else if s.rows[s.selected].icon is .Symbol { name } {
+                    v.system_symbol("symbol", name, BIG_ICON, 56.0, 0, .Color { color: white(0.6) })
                 }
             }
-            if entry is .Some(e) {
-                draw_fact(mut v, s.lang.say("Uit", "From"), if e.app.len() > 0 { e.app.clone() } else { s.lang.say("Onbekend", "Unknown") })
-                if e.image.len() == 0 { draw_fact(mut v, s.lang.say("Tekens", "Characters"), "${clipboard.length(e.text)}") }
-            } else { v.text("name", fit(mut v, spotlight.file_name(s.look.path), ui.Font.sized(13.0, ui.FACE_SEMIBOLD), room), v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(ink()) })) }
-            for fact in s.look.facts { if entry is .None || fact.0 == s.lang.say("Grootte", "Size") { draw_fact(mut v, fact.0, fact.1) } }
+            // Altijd even hoog, zodat het plaatje erboven op zijn plek blijft.
+            v.col("facts", ui.Box { h: .Fixed(if own { 48.0 } else { 104.0 }), gap: 8.0 }) { mut v =>
+                if !own {
+                    let font = ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
+                    let name = if s.look.path.len() > 0 { spotlight.file_name(s.look.path) } else { s.rows[s.selected].title.clone() }
+                    v.text("name", fit(mut v, name, font, room), v.style(ui.Style { font, color: .Some(ink()) }))
+                }
+                for fact in peek.facts { draw_fact(mut v, fact.0, fact.1) }
+                // Bij eigen feiten hoort van het bestand alleen de grootte.
+                for fact in s.look.facts { if !own || fact.0 == s.lang.say("Grootte", "Size") { draw_fact(mut v, fact.0, fact.1) } }
+            }
         }
     }
 }
@@ -389,6 +390,43 @@ fn draw_fact(mut v: ui.View<Msg>, name: str, value: str) {
         v.text("name", name, v.style(ui.Style { font, color: .Some(muted()) }))
         v.space()
         v.text("value", fit(mut v, value, font, 200.0), v.style(ui.Style { font, color: .Some(ink()) }))
+    }
+}
+
+/// Een pagina met doorlopende tekst: een titel met de tekst eronder.
+fn draw_paper(mut v: ui.View<Msg>, s: State, p: paper.Paper) {
+    v.col("paper", ui.Box { h: .Fill, gap: 10.0, style: v.style(ui.Style { pad: sides(24.0) }) }) { mut v =>
+        let quiet = v.style(arriving(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(muted()) }, 6.0))
+        if p.hint.len() > 0 { v.text("hint", p.hint, quiet); return }
+        let small = ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
+        let title = fit(mut v, p.title, small, s.place().2 - 60.0)
+        v.row("title ${p.key}", ui.Box { h: .Fixed(paper.HEAD - 10.0), align: .Center }) { mut v =>
+            v.text("text", title, v.style(arriving(ui.Style { font: small, color: .Some(muted()) }, 0.0)))
+        }
+        if p.lines.len() == 0 {
+            if p.waiting.len() == 0 { return }
+            v.row("wait", ui.Box { h: .Fixed(22.0), gap: 10.0, align: .Center }) { mut v =>
+                ui.kit.spinner(mut v, "spinner", 14.0, ui.Theme.dark().accent)
+                v.text("text", p.waiting, quiet)
+            }
+            return
+        }
+        // Alleen de regels die in beeld staan, ook als ze maar half zichtbaar zijn.
+        let count = p.lines.len()
+        let first = std.f32.floor(shift(s) / paper.LINE).to_u64()
+        let end = first + std.f32.floor(s.frame() / paper.LINE).to_u64() + 2
+        if end > count { end = count }
+        if first >= end { return }
+        let style = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_REGULAR), color: .Some(ink()) })
+        let at = ui.ListAt { first, end, anchor: first, top: first.to_f32() * paper.LINE - shift(s), count, ..ui.ListAt.none() }
+        v.list("text ${p.key}", ui.Box { h: .Fill }, at) { mut v =>
+            for ix in at.first..at.end {
+                v.row("line $ix", ui.Box { h: .Fixed(paper.LINE), align: .Center }) { mut v => v.text("text", p.lines[ix], style) }
+                v.on_input { move e =>
+                    match e.kind { .Wheel { dy, precise, .. } => .Send(.Wheel { dy, precise }), _ => .Pass }
+                }
+            }
+        }
     }
 }
 
@@ -421,50 +459,35 @@ fn draw_action(mut v: ui.View<Msg>, title: str, caps: [str], strong: bool, move 
     }
 }
 
-/// Hoe de hoofdactie van de gekozen regel heet.
-fn verb(act: Act, l: lang.Lang) -> str {
-    match act {
-        .Copy { .. } => l.say("Kopieer antwoord", "Copy Answer")
-        .Open { .. } => l.say("Openen", "Open")
-        .Paste { .. } => l.say("Plakken", "Paste")
-        .Shot { .. } => l.say("Plakken", "Paste")
-        .Window { .. } => l.say("Venster verplaatsen", "Move Window")
-        .Change { .. } => l.say("Wijzigen", "Change")
-        .Record { .. } => l.say("Opnemen", "Record")
-        .ResetKeys => l.say("Herstellen", "Reset")
-        .Layout { .. } => l.say("Vensters terugzetten", "Restore Windows")
-        .SaveLayout { .. } => l.say("Bewaren", "Save")
-        _ => l.say("Uitvoeren", "Run")
-    }
+/// De knop links onderin: terug, of naar de instellingen.
+fn draw_escape(mut v: ui.View<Msg>, s: State, buttons: u64) {
+    let l = s.lang
+    if s.recording is .Some(_) { draw_action(mut v, l.say("Annuleren", "Cancel"), ["esc"], false, .Escape); return }
+    let back = match s.page { .Search => false, .Settings => true, .Plugin { id } => plugins.face(id, s).back }
+    let busy = if s.paper is .Some(p) { p.waiting.len() > 0 } else { false }
+    if back { draw_action(mut v, if busy { l.say("Stoppen", "Stop") } else { l.say("Terug", "Back") }, ["esc"], false, .Escape); return }
+    // Met meer knoppen rechts past deze er niet meer bij.
+    if buttons <= 3 { draw_action(mut v, l.say("Instellingen", "Settings"), ["⌘", ","], false, .Shortcut { act: .Toggle { page: .Settings } }) }
 }
 
 fn draw_footer(mut v: ui.View<Msg>, s: State) {
-    let pad = v.style(ui.Style { pad: ui.Insets { left: if s.note.len() > 0 { 24.0 } else { 12.0 }, right: 12.0, top: 0.0, bottom: 0.0 } })
+    let noted = s.note.len() > 0
+    let pad = v.style(ui.Style { pad: ui.Insets { left: if noted { 24.0 } else { 12.0 }, right: 12.0, top: 0.0, bottom: 0.0 } })
     v.row("footer", ui.Box { h: .Fixed(FOOTER_HEIGHT), align: .Center, style: pad }) { mut v =>
-        let noted = s.note.len() > 0
-        let font = small_font()
+        // Een melding krijgt de hele breedte.
         if noted {
+            let font = small_font()
             let text = fit(mut v, s.note, font, WIDTH - 36.0)
             v.text("note $text", text, v.style(arriving(ui.Style { font, color: .Some(ink()) }, 4.0)))
-        } else if s.recording is .Some(_) || s.page is .Settings || s.page is .NameLayout || s.page is .Shots {
-            draw_action(mut v, if s.recording is .Some(_) { s.lang.say("Annuleren", "Cancel") } else { s.lang.say("Terug", "Back") }, ["esc"], false, .Escape)
-        } else if !(s.page is .Clipboard && chosen_image(s).len() > 0) {
-            // Bij een afbeelding staan er rechts zoveel knoppen dat deze er niet meer bij past.
-            draw_action(mut v, s.lang.say("Instellingen", "Settings"), ["⌘", ","], false, .Toggle { page: .Settings })
+            return
         }
+        let all = actions(s)
+        let shown: u64 = 0
+        for a in all { if a.shown { shown += 1 } }
+        draw_escape(mut v, s, shown)
         v.space()
-        // Een melding krijgt de hele breedte.
-        if noted || s.recording is .Some(_) || s.selected >= s.rows.len() { return }
-        let act = s.rows[s.selected].act
         v.row("actions", ui.Box { w: .Hug, h: .Fixed(38.0), gap: 4.0, align: .Center }) { mut v =>
-            if chosen_image(s).len() > 0 { draw_action(mut v, s.lang.say("Tekst kopiëren", "Copy Text"), ["⌘", "T"], false, .ReadText) }
-            if act is .Open { .. } || act is .Shot { .. } { draw_action(mut v, s.lang.say("Toon in Finder", "Show in Finder"), ["⌘", "↩"], false, .Reveal) }
-            if act is .Record { .. } { draw_action(mut v, s.lang.say("Uitzetten", "Turn Off"), ["⌘", "⌫"], false, .Delete) }
-            if act is .Layout { .. } { draw_action(mut v, s.lang.say("Verwijderen", "Delete"), ["⌘", "⌫"], false, .Delete) }
-            if act is .Paste { ix } { draw_action(mut v, if s.history.items[ix].pinned { s.lang.say("Losmaken", "Unpin") } else { s.lang.say("Vastzetten", "Pin") }, ["⌘", "P"], false, .Pin) }
-            if act is .Paste { .. } { draw_action(mut v, s.lang.say("Verwijderen", "Delete"), ["⌘", "⌫"], false, .Delete) }
-            // De hoofdactie staat altijd op dezelfde plek, uiterst rechts.
-            draw_action(mut v, verb(act, s.lang), ["↩"], true, .Activate)
+            for a in move all { if a.shown { draw_action(mut v, a.title, a.caps, a.strong, a.msg.clone()) } }
         }
     }
 }
@@ -473,29 +496,15 @@ fn draw_footer(mut v: ui.View<Msg>, s: State) {
 fn bind_keys(mut v: ui.View<Msg>, s: State) {
     let none = ui.Mods {}
     let cmd = ui.Mods { cmd: true }
-    for ix in 0..s.commands.len() {
-        let msg: Msg = match s.commands[ix].does {
-            .Open => .Toggle { page: .Search }
-            .Clipboard => .Toggle { page: .Clipboard }
-            .Shots => .Toggle { page: .Shots }
-            .Capture { text } => .Capture { text }
-            .Window { action } => .Window { action }
-            .Layout { ix } => .Layout { ix }
-        }
-        v.key(.Hotkey { id: keys.hotkey(ix) }, none, move msg)
-    }
-    v.key(.Char { ch: ',' }, cmd, .Toggle { page: .Settings })
+    for ix in 0..s.commands.len() { v.key(.Hotkey { id: keys.hotkey(ix) }, none, .Shortcut { act: s.commands[ix].act.clone() }) }
+    v.key(.Char { ch: ',' }, cmd, .Shortcut { act: .Toggle { page: .Settings } })
+    v.key(.Char { ch: 'q' }, cmd, .Shortcut { act: .Quit })
     v.key(.Up, none, .Move { by: -1 })
     v.key(.Down, none, .Move { by: 1 })
     v.key(.Enter, none, .Activate)
-    v.key(.Enter, cmd, .Reveal)
     v.key(.Escape, none, .Escape)
-    v.key(.Char { ch: 't' }, cmd, .ReadText)
-    v.key(.Char { ch: 'q' }, cmd, .Quit)
-    if s.page is .Clipboard { v.key(.Char { ch: 'p' }, cmd, .Pin) }
-    // In het zoekveld wist ⌘⌫ gewoon de tekst, behalve als er een eigen indeling is gekozen.
-    let layout = s.selected < s.rows.len() && s.rows[s.selected].act is .Layout { .. }
-    if s.page is .Clipboard || s.page is .Settings || layout { v.key(.Backspace, cmd, .Delete) }
+    // De hoofdactie is altijd ↩ en staat hierboven al.
+    for a in actions(s) { if !a.strong { v.key(a.key, a.mods, a.msg.clone()) } }
 }
 
 /// Tekent het hele paneel.
@@ -508,7 +517,7 @@ pub fn view(s: State, mut v: ui.View<Msg>) {
     v.col("glass", ui.Box { h: .Fill, style: edge }) { mut v => v.col("root", ui.Box { h: .Fill, style: root }) { mut v =>
         draw_bar(mut v, s)
         v.row("middle", ui.Box { h: .Fill }) { mut v =>
-            draw_list(mut v, s)
+            if s.paper is .Some(p) { draw_paper(mut v, s, p) } else { draw_list(mut v, s) }
             if s.split() { draw_preview(mut v, s) }
         }
         v.spacer("air", .Fill, .Fixed(10.0 - 2.0 * EDGE))

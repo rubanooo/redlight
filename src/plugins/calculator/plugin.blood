@@ -1,0 +1,24 @@
+/// De rekenmachine als plugin: een kaart boven de zoekresultaten met sommen, eenheden, valuta en datums.
+namespace redlight.calculator
+
+pub fn info() -> redlight.plugins.Info {
+    redlight.plugins.Info {
+        key: "calculator", symbol: "equal.square", name: redlight.lang.Name { nl: "Rekenmachine", en: "Calculator" }
+        about: redlight.lang.Name { nl: "sommen, eenheden, valuta en datums", en: "sums, units, currencies and dates" }
+    }
+}
+
+pub fn card(s: redlight.State, text: str) -> Option<redlight.Card> { redlight.answers.find(text, s.today, s.plugins.calculator.rates, s.lang) }
+
+/// Haalt koersen op zodra er een bedrag om te rekenen valt.
+pub fn settle(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc } {
+    if s.card is .None { return }
+    let money = if redlight.units.convert(std.text.trim(s.text), s.plugins.calculator.rates, s.lang) is .Some(c) { c.money } else { false }
+    if money { s.plugins.calculator.want(redlight.data_dir(s.home), s.now) }
+}
+
+pub fn work(mut s: redlight.State) needs { redlight.mac.Cf, redlight.mac.Objc, redlight.mac.Libc, std.sys.Fs } {
+    if !s.plugins.calculator.poll(redlight.data_dir(s.home)) { return }
+    s.note = if s.plugins.calculator.failed { s.lang.say("Koersen ophalen is mislukt. Ben je online?", "Fetching rates failed. Are you online?") } else { "" }
+    redlight.refresh(mut s)
+}
